@@ -55,6 +55,8 @@ with TemporaryDirectory() as d:
     (a / "index.html").write_bytes(b"alpha")
     (a / "empty.txt").touch()
     (a / "404.html").write_bytes(b"missing")
+    (a / "405.html").write_bytes(b"read only")
+    (a / "503.html").write_bytes(b"closed")
     (a / "docs/index.html").write_bytes(b"docs")
     (a / "image.png").write_bytes(b"\x00\xff\x00")
     (b / "index.html").write_bytes(b"beta")
@@ -97,11 +99,25 @@ with TemporaryDirectory() as d:
             assert get("/", Range="bytes=" + spec) == b"alpha"
         assert get("/image.png") == b"\x00\xff\x00"
         get("/", "absent.test", 421)
+        assert get("/", method="POST", expected=405) == b"read only"
+        assert b"405 Method Not Allowed" in get("/", "b.test", 405, "POST")
+        assert b"404 Not Found" in get("/gone", "b.test", 404)
+        assert get("/gone", "b.test", 404, "HEAD") == b""
+        for version, code in [(b"INVALID", 400), (b"HTTP/3.0", 505)]:
+            with socket.create_connection(("127.0.0.1", port), timeout=4) as sock:
+                sock.sendall(b"GET /private-name " + version + b"\r\nHost: a.test\r\n\r\n")
+                data = sock.makefile("rb").read()
+                assert data.startswith(f"HTTP/1.1 {code} ".encode())
+                assert f"<h1>{code} ".encode() in data and b"private-name" not in data
         for path in ("/.hidden.txt", "/source.php", "/link.txt", "/linked.txt",
                      "/alias/", "/api/status"):
             assert get(path, expected=404) == b"missing"
         (a / "index.html").write_bytes(b"updated")
         assert get("/") == b"alpha"
+    with running("--site", "a.test", a, "--site", "b.test", b, "--maintenance", "120") as port:
+        assert get("/", expected=503, check=h) == b"closed"
+        assert h["Retry-After"] == "120" and h["Cache-Control"] == "no-store"
+        assert b"503 Service Unavailable" in get("/", "b.test", 503)
     with running("--root", a) as port:
         assert get("/", **{"If-None-Match": tag}) == b"updated"
         get("/api/status", expected=404)

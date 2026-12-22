@@ -1,5 +1,5 @@
 #define _POSIX_C_SOURCE 200809L
-#define TINYC_VERSION "1.4.0"
+#define TINYC_VERSION "1.5.0"
 #define _CRT_SECURE_NO_WARNINGS
 #include <stdio.h>
 #include <stdlib.h>
@@ -57,12 +57,24 @@ static int remaining(Socket client, int option, unsigned long long start) {
     return setsockopt(client, SOL_SOCKET, option, (const char *)&timeout, sizeof timeout) == 0;
 }
 
+#ifdef TINYC_TLS
+#include "tls.h"
+#endif
+
 static int write_all(Socket client, const char *data, int size) {
     unsigned long long start = clock_ms();
     while (size > 0) {
-        if (!remaining(client, SO_SNDTIMEO, start))
-            return 0;
-        int n = (int)send(client, data, size, 0);
+        int n;
+#ifdef TINYC_TLS
+        if (session)
+            n = tls_io(client, start, NULL, data, size);
+        else
+#endif
+        {
+            if (!remaining(client, SO_SNDTIMEO, start))
+                return 0;
+            n = (int)send(client, data, size, 0);
+        }
         if (n <= 0)
             return 0;
         data += n;
@@ -73,6 +85,7 @@ static int write_all(Socket client, const char *data, int size) {
 
 static int allowed(unsigned ip);
 static _Thread_local unsigned response_code;
+static void error_page(Socket, int, int, const char *, const char *, const char *);
 static void respond(Socket client, int head, const char *status, const char *type, const char *body,
                     int length, const char *extra, int cacheable) {
     response_code = (unsigned)atoi(status);
@@ -85,16 +98,38 @@ static void respond(Socket client, int head, const char *status, const char *typ
                      "Referrer-Policy: no-referrer\r\n"
                      "Allow: GET, HEAD\r\nX-Content-Type-Options: nosniff\r\n\r\n",
                      status, type, length, extra, cacheable ? "private, no-cache" : "no-store");
-    if (n <= 0 || (size_t)n >= sizeof header)
+    if (n <= 0 || (size_t)n >= sizeof header) {
+        if (response_code != 500)
+            error_page(client, head, -1, "500 Internal Server Error",
+                       "The server could not prepare the response.", "");
         return;
+    }
     if (write_all(client, header, n) && !head && response_code != 304)
         write_all(client, body, length);
 }
 
-static void reply(Socket client, int head, const char *status, const char *type, const char *body,
-                  int length) {
-    respond(client, head, status, type, body, length,
-            !strncmp(status, "429", 3) ? "Retry-After: 1\r\n" : "", 0);
+
+/* Only fixed server strings enter the fallback HTML. No request data or diagnostics. */
+static void error_page(Socket client, int head, int site, const char *status,
+                       const char *message, const char *extra) {
+    char path[] = "/000.html";
+    memcpy(path + 1, status, 3);
+    const Asset *custom = site >= 0 ? lookup(site, path) : NULL;
+    if (custom) {
+        respond(client, head, status, custom->type, custom->data, custom->size, extra, 0);
+        return;
+    }
+    char html[640];
+    int n = snprintf(html, sizeof html,
+        "<!doctype html><html lang=\"en\"><meta charset=\"utf-8\">"
+        "<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">"
+        "<meta name=\"color-scheme\" content=\"light dark\"><title>%s</title>"
+        "<main><h1>%s</h1><p>%s</p></main><hr><footer>TinyC</footer></html>\n",
+        status, status, message);
+    if (n > 0 && (size_t)n < sizeof html)
+        respond(client, head, status, "text/html; charset=utf-8", html, n, extra, 0);
+    else
+        respond(client, head, status, "text/plain", status, (int)strlen(status), extra, 0);
 }
 
 static int valid_host(const char *s);
@@ -114,7 +149,13 @@ static Socket accept_client(Socket listener) {
         return client;
     unsigned long long begin = clock_ms();
     response_code = 0;
-    serve(client, ntohl(peer.sin_addr.s_addr));
+#ifdef TINYC_TLS
+    if (!tls_context || tls_open(client, begin))
+#endif
+        serve(client, ntohl(peer.sin_addr.s_addr));
+#ifdef TINYC_TLS
+    tls_close();
+#endif
     CLOSE(client);
     if (log_level == 2 || (log_level == 1 && (!response_code || response_code >= 400)))
         fprintf(stderr, "time=%lld status=%u duration_ms=%llu\n", (long long)time(NULL),
@@ -143,6 +184,10 @@ static void usage(void) {
     puts("Usage: tinyc [--config FILE] [--check]\n"
          "   or: tinyc [--bind IPv4] [--port PORT] [--root DIR | --site HOST DIR ...]\n"
          "             [--rate N] [--burst N] [--log off|errors|all] [--status] [--check]\n"
+         "             [--maintenance SECONDS]\n"
+#ifdef TINYC_TLS
+         "             [--tls-cert CHAIN.pem --tls-key KEY.pem]\n"
+#endif
          "   or: tinyc --help | --version\n"
          "Defaults: 127.0.0.1:8787. Plain HTTP from ./public.");
 }
@@ -160,6 +205,14 @@ int main(int argc, char **argv) {
         usage();
         return 2;
     }
+    const char *scheme = "http";
+#ifdef TINYC_TLS
+    if (cert_path || key_path) {
+        if (!tls_init())
+            return 1;
+        scheme = "https";
+    }
+#endif
     if (!load_assets())
         return 1;
 #ifdef _WIN32
@@ -195,7 +248,7 @@ int main(int argc, char **argv) {
         return 1;
     }
     started = time(NULL);
-    printf("TinyC listening at http://%s:%lu\n", host, port);
+    printf("TinyC listening at %s://%s:%lu\n", scheme, host, port);
     fflush(stdout);
 #ifndef _WIN32
     pthread_t threads[3];
@@ -210,4 +263,5 @@ int main(int argc, char **argv) {
             continue;
     }
 #endif
+    return 0;
 }

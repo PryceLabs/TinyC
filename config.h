@@ -1,7 +1,7 @@
 /* Options are parsed before startup. Config strings live for the entire process. */
 static const char *host = "127.0.0.1", *root;
 static unsigned long port = 8787;
-static unsigned rate, burst;
+static unsigned rate, burst, maintenance;
 static int log_level, check_only;
 static unsigned seen;
 
@@ -16,7 +16,12 @@ static int number(const char *s, unsigned max, unsigned *out) {
 }
 
 static int option(const char *key, const char *value, const char *directory) {
-    static const char *keys[] = {"bind", "port", "root", "rate", "burst", "log", "status", "site"};
+    static const char *keys[] = {"bind", "port", "root", "rate", "burst", "log", "status", "site",
+                                 "maintenance",
+#ifdef TINYC_TLS
+                                 "tls-cert", "tls-key",
+#endif
+    };
     unsigned i = 0;
     while (i < sizeof keys / sizeof keys[0] && strcmp(key, keys[i]))
         i++;
@@ -25,6 +30,16 @@ static int option(const char *key, const char *value, const char *directory) {
     if ((seen & (1u << i)) && strcmp(key, "site"))
         return 0;
     seen |= 1u << i;
+#ifdef TINYC_TLS
+    if (!strcmp(key, "tls-cert")) {
+        cert_path = value;
+        return 1;
+    }
+    if (!strcmp(key, "tls-key")) {
+        key_path = value;
+        return 1;
+    }
+#endif
     if (!strcmp(key, "bind"))
         host = value;
     else if (!strcmp(key, "port")) {
@@ -54,6 +69,8 @@ static int option(const char *key, const char *value, const char *directory) {
             log_level = 1;
         else if (strcmp(value, "off"))
             return 0;
+    } else if (!strcmp(key, "maintenance")) {
+        return number(value, 86400, &maintenance);
     } else if (!strcmp(key, "status")) {
         if (!strcmp(value, "on"))
             status_enabled = 1;

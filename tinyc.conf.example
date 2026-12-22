@@ -5,6 +5,11 @@ port 8787
 root public
 status on
 log errors
+# Return 503 with a Retry-After interval during maintenance. Zero disables it.
+maintenance 0
+# Optional with the tinyc-tls build. Store both outside the site root.
+# tls-cert /etc/tinyc/fullchain.pem
+# tls-key /etc/tinyc/privkey.pem
 
 # Per client IPv4 address. Allow a short burst, then refill 20 requests/second.
 rate 20

@@ -154,7 +154,8 @@ static void serve_asset(Socket client, int head, const Asset *a, const Condition
     int range = head || cond->ignore_range ? 0 : byte_range(cond->range, a->size, &first, &last);
     if (range < 0) {
         snprintf(fields, sizeof fields, "Content-Range: bytes */%d\r\n", a->size);
-        respond(client, 0, "416 Range Not Satisfiable", "text/plain", "", 0, fields, 0);
+        error_page(client, 0, a->site, "416 Range Not Satisfiable",
+                   "The requested bytes are outside this file.", fields);
     } else if (range) {
         snprintf(fields + n, sizeof fields - n, "Content-Range: bytes %d-%d/%d\r\n",
                  first, last, a->size);
@@ -166,19 +167,29 @@ static void serve_asset(Socket client, int head, const Asset *a, const Condition
 
 static void serve(Socket client, unsigned ip) {
     char input[8192] = {0};
+    int head = 0;
     size_t used = 0;
     unsigned long long start = clock_ms();
     while (!strstr(input, "\r\n\r\n")) {
         if (used == sizeof input - 1) {
-            reply(client, 0, "431 Request Header Fields Too Large", "text/plain",
-                  "Headers too large", 17);
+            error_page(client, head, -1, "431 Request Header Fields Too Large",
+                       "Reduce the size of the request headers and try again.", "");
             return;
         }
-        if (!remaining(client, SO_RCVTIMEO, start))
-            return;
-        int n = (int)recv(client, input + used, (int)(sizeof input - 1 - used), 0);
+        int n;
+#ifdef TINYC_TLS
+        if (session)
+            n = tls_io(client, start, input + used, NULL, (int)(sizeof input - 1 - used));
+        else
+#endif
+        {
+            if (!remaining(client, SO_RCVTIMEO, start))
+                return;
+            n = (int)recv(client, input + used, (int)(sizeof input - 1 - used), 0);
+        }
         if (n <= 0)
             return;
+        head = !strncmp(input, "HEAD ", 5);
         if (memchr(input, 0, (size_t)n))
             goto bad;
         used += (size_t)n;
@@ -195,26 +206,35 @@ static void serve(Socket client, unsigned ip) {
     if (!version || *path != '/')
         goto bad;
     *version++ = 0;
+    if (!strncmp(version, "HTTP/", 5) && strlen(version) == 8 &&
+        version[5] >= '2' && version[5] <= '9' && version[6] == '.' &&
+        version[7] >= '0' && version[7] <= '9') {
+        error_page(client, head, -1, "505 HTTP Version Not Supported",
+                   "Use HTTP/1.0 or HTTP/1.1 for this server.", "");
+        return;
+    }
     if (strcmp(version, "HTTP/1.1") && strcmp(version, "HTTP/1.0"))
         goto bad;
     for (unsigned char *c = (unsigned char *)path; *c; c++)
         if (*c < 33 || *c > 126 || *c == '#')
             goto bad;
     int site;
-    int head = !strcmp(input, "HEAD");
     Conditions cond = {0};
     if (!parse_headers(end + 2, !strcmp(version, "HTTP/1.1"), &site, &cond))
         goto bad;
     if (!allowed(ip)) {
-        reply(client, head, "429 Too Many Requests", "text/plain", "Too many requests", 17);
+        error_page(client, head, site, "429 Too Many Requests",
+                   "Wait a moment before trying again.", "Retry-After: 1\r\n");
         return;
     }
     if (site < 0) {
-        reply(client, head, "421 Misdirected Request", "text/plain", "Unknown host", 12);
+        error_page(client, head, -1, "421 Misdirected Request",
+                   "This server does not serve that hostname.", "");
         return;
     }
     if (!head && strcmp(input, "GET")) {
-        reply(client, 0, "405 Method Not Allowed", "text/plain", "GET or HEAD", 11);
+        error_page(client, 0, site, "405 Method Not Allowed",
+                   "This resource accepts GET and HEAD requests.", "");
         return;
     }
     unsigned long long count = ++requests;
@@ -227,13 +247,22 @@ static void serve(Socket client, unsigned ip) {
                          "{\"server\":\"TinyC/" TINYC_VERSION "\",\"requests\":%llu,\"uptime\":%.0f}", count,
                          difftime(time(NULL), started));
         if (n > 0 && n < (int)sizeof json)
-            reply(client, head, "200 OK", "application/json", json, n);
+            respond(client, head, "200 OK", "application/json", json, n, "", 0);
+        else
+            goto internal;
+        return;
+    }
+    if (maintenance) {
+        char retry[40];
+        snprintf(retry, sizeof retry, "Retry-After: %u\r\n", maintenance);
+        error_page(client, head, site, "503 Service Unavailable",
+                   "This site is undergoing maintenance. Please try again later.", retry);
         return;
     }
     char index[PATH_CAP];
     if (path[strlen(path) - 1] == '/') {
         if (snprintf(index, sizeof index, "%sindex.html", path) >= (int)sizeof index) {
-            reply(client, head, "414 URI Too Long", "text/plain", "URI too long", 12);
+            goto too_long;
             return;
         }
         path = index;
@@ -251,17 +280,21 @@ static void serve(Socket client, unsigned ip) {
         int n = snprintf(location, sizeof location, "Location: %s/%s%s\r\n",
                          path, query ? "?" : "", query ? query : "");
         if (n < 0 || (size_t)n >= sizeof location)
-            reply(client, head, "414 URI Too Long", "text/plain", "URI too long", 12);
+            goto too_long;
         else
             respond(client, head, "308 Permanent Redirect", "text/plain", "", 0, location, 0);
         return;
     }
-    asset = lookup(site, "/404.html");
-    if (asset)
-        reply(client, head, "404 Not Found", asset->type, asset->data, asset->size);
-    else
-        reply(client, head, "404 Not Found", "text/plain", "Not found", 9);
+    error_page(client, head, site, "404 Not Found", "The requested file was not found.", "");
+    return;
+too_long:
+    error_page(client, head, site, "414 URI Too Long", "Use a shorter address.", "");
+    return;
+internal:
+    error_page(client, head, site, "500 Internal Server Error",
+               "The server could not complete your request. Please try again later.", "");
     return;
 bad:
-    reply(client, 0, "400 Bad Request", "text/plain", "Bad request", 11);
+    error_page(client, head, -1, "400 Bad Request",
+               "The server could not read this request. Check the address and try again.", "");
 }

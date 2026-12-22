@@ -4,7 +4,7 @@ A standalone HTTP server written in C. One executable listens on an IPv4 socket,
 
 ## Quick start with Docker
 
-Choose **stable** for a released build, **nightly** for the latest tested main build, or **1.4.0** to pin this release. Images target Linux AMD64. Docker Desktop users should select Linux containers.
+Choose **stable** for a released build, **nightly** for the latest tested main build, or **1.5.0** to pin this release. Images target Linux AMD64. Docker Desktop users should select Linux containers.
 
 ~~~sh
 docker pull ghcr.io/prycelabs/tinyc:stable
@@ -127,6 +127,68 @@ The process shares 1,024 IPv4 client slots across all sites. Fully replenished s
 
 Use `log off` (default), `log errors` or `log all`, or the equivalent `--log` option. Request logs go to standard error. Each line contains Unix time, the selected response status and elapsed milliseconds. A zero status means no response was selected. These records do not confirm delivery. Request URLs, headers, cookies and client IP addresses are omitted. Startup errors are still reported when logging is off.
 
+## Error pages
+
+TinyC includes plain HTML error pages that work without JavaScript, stylesheets or other files. Error responses use no-store and preserve the HTTP status. HEAD returns headers without the page body.
+
+| Code | When TinyC sends it |
+| --- | --- |
+| 400 | Malformed request or invalid headers |
+| 404 | No file at this address |
+| 405 | Method other than GET or HEAD |
+| 414 | Directory index path or redirect target too long |
+| 416 | Unsatisfiable file range |
+| 421 | Unknown virtual host |
+| 429 | Client request budget exhausted |
+| 431 | Request headers exceed the input buffer |
+| 500 | Internal response formatting failed |
+| 503 | Maintenance mode is enabled |
+| 505 | Unsupported newer HTTP major version in the request line |
+
+To customize a response, add a file named after its code, such as 404.html, 500.html or 503.html, directly inside that site's document root. Restart to load it. Missing pages fall back to built-in text. Early errors without a verified site, including 400, 421, 431 and 505, always use the generic page. A broken connection or TLS handshake can close without an HTTP response.
+
+~~~sh
+./tinyc --root ./site --port 8081 --maintenance 120
+~~~
+
+During maintenance, normal page requests receive 503 with Retry-After set to 120 seconds. The interval tells clients when to retry. Maintenance continues until restart without the option or with maintenance 0. The allowed range is 0 to 86400. An enabled /api/status still reports process health. Keep maintenance pages self-contained because requests for additional assets also receive 503.
+
+~~~sh
+curl -i http://127.0.0.1:8081/
+~~~
+
+## Native HTTPS
+
+On Linux with a C11 compiler, Make and OpenSSL 3 development headers, build the optional executable from the source release. On Debian or Ubuntu the development package is libssl-dev. The normal make target stays independent of OpenSSL.
+
+~~~sh
+make tinyc-tls
+make test-tls
+./tinyc-tls --config https.conf --check
+./tinyc-tls --config https.conf
+~~~
+
+Create https.conf before running the last two commands. Example for a local listener:
+
+~~~text
+bind 127.0.0.1
+port 8443
+root ./public
+tls-cert /etc/tinyc/fullchain.pem
+tls-key /etc/tinyc/privkey.pem
+log errors
+~~~
+
+The same settings work as --tls-cert and --tls-key on the command line. Both paths are required to enable HTTPS. Omitting both selects plain HTTP. Missing files and mismatched pairs stop startup. Use a PEM certificate chain with the leaf first and an unencrypted PEM key readable only by the service and its administrator. Keep both outside every public directory and container build context.
+
+One listener uses one certificate chain for all hostnames. Use a certificate covering each configured name. The TLS build accepts TLS 1.2 and 1.3 and serves HTTP/1.x. It has a three-second handshake budget. Certificate issuance, renewal and DNS are external. Restart after replacing the files. The check command verifies loading and key pairing. Verify hostname, expiry and trust separately with a client. For example, replace example.org with a name on your certificate.
+
+~~~sh
+curl --resolve example.org:8443:127.0.0.1 https://example.org:8443/
+~~~
+
+The TLS test uses Python 3 and the openssl command to generate temporary loopback certificates. No test key is installed.
+
 ## Caching and downloads
 
 TinyC 1.4 reads each file once during startup and computes a weak ETag from its contents and size. A browser may keep a private copy but must check with the server before reuse. An unchanged file can return **304 Not Modified** with no body. A changed file returns **200** with the new contents after restart. Status responses, redirects and errors use no-store. Treat ETags as cache hints only. Use release checksums for file integrity.
@@ -208,7 +270,7 @@ wc -c tinyc-small
 
 ## Limits and security
 
-TinyC serves **plain HTTP**. There is no TLS, authentication, PHP, CGI or upload support. Keep it on a trusted network. Do not use it for credentials, sensitive data or untrusted tenants.
+The default build and published Docker images serve plain HTTP. Native HTTPS is available in the optional Linux build. TinyC has no authentication, PHP, CGI or upload support. Keep it on a trusted network. Do not use it for credentials, sensitive data or untrusted tenants.
 
 - Run as an unprivileged user. Use a trusted, read-only document tree. Keep credentials, backups, source and private files outside it. Every supported file in the tree can be public, including JSON and text files.
 - The startup scan skips dot-prefixed entries, symbolic links, hard-linked files and unsupported extensions. Use ASCII letters, digits, hyphens, underscores, periods and tildes for names. URL paths are exact and case-sensitive. There is no percent decoding.
@@ -265,17 +327,17 @@ apply only to local Compose runs.
 ## Stable Docker release
 
 Download the Linux AMD64 archive, checksum and compose.stable.yaml from
-[GitHub Releases](https://github.com/PryceLabs/TinyC/releases). For v1.4.0:
+[GitHub Releases](https://github.com/PryceLabs/TinyC/releases). For v1.5.0:
 
 ```sh
-sha256sum -c tinyc-v1.4.0-linux-amd64.tar.gz.sha256
-docker load -i tinyc-v1.4.0-linux-amd64.tar.gz
+sha256sum -c tinyc-v1.5.0-linux-amd64.tar.gz.sha256
+docker load -i tinyc-v1.5.0-linux-amd64.tar.gz
 docker compose -f compose.stable.yaml up -d --wait
 ```
 
 Open http://127.0.0.1:8786/. Stop with
 `docker compose -f compose.stable.yaml down`. The archive provides both
-tinyc:stable and tinyc:1.4.0. Loading a newer stable archive updates
+tinyc:stable and tinyc:1.5.0. Loading a newer stable archive updates
 the stable tag. Nightlies run independently on port 8787.
 
 Maintainers publish by pushing a vMAJOR.MINOR.PATCH tag. GitHub Actions

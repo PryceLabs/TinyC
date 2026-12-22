@@ -1,4 +1,6 @@
 /tinyc
+/tinyc-tls
+/tinyc-errors-test
 /tinyc.exe
 *.o
 *.obj
