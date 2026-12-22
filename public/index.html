@@ -15,6 +15,15 @@
   <p><a href="/api/status">/api/status</a></p>
   <pre aria-live="polite">Checking server...</pre>
   <button type="button">Refresh status</button>
+  <h2>Serve a directory</h2>
+  <p>Put publishable files in a dedicated folder. Validate it, then start another local server.</p>
+  <code>tinyc --check --root ./site<br>tinyc --root ./site --port 8081</code>
+  <details><summary>What can TinyC serve?</summary>
+    <p>Static pages, scripts, styles, images, fonts, JSON, PDFs and WebAssembly. Use index.html for directories and 404.html for missing pages. Restart after editing files.</p>
+    <p>Use --site for up to 16 hostnames, --rate and --burst for request limits, and --log errors for diagnostics.</p>
+    <p>Plain HTTP only. Keep private files outside the served directory.</p>
+  </details>
+  <p><a href="https://github.com/PryceLabs/TinyC#readme">Server manual</a> &middot; <a href="https://github.com/PryceLabs/TinyC/releases">Releases</a></p>
 </main>
 </body>
 </html>

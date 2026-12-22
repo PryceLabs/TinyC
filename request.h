@@ -129,7 +129,7 @@ static void serve(Socket client, unsigned ip) {
     if (status_enabled && !strcmp(path, "/api/status")) {
         char json[160];
         int n = snprintf(json, sizeof json,
-                         "{\"server\":\"TinyC/1.3\",\"requests\":%llu,\"uptime\":%.0f}", count,
+                         "{\"server\":\"TinyC/" TINYC_VERSION "\",\"requests\":%llu,\"uptime\":%.0f}", count,
                          difftime(time(NULL), started));
         if (n > 0 && n < (int)sizeof json)
             reply(client, head, "200 OK", "application/json", json, n);

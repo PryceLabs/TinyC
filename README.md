@@ -2,6 +2,43 @@
 
 A standalone HTTP server written in C. One executable listens on an IPv4 socket, serves the demo from memory and reports process statistics. No separate web server or runtime is required.
 
+## Quick start with Docker
+
+Choose **stable** for a released build, **nightly** for the latest tested main build, or **1.3.1** to pin this release. Images target Linux AMD64. Docker Desktop users should select Linux containers.
+
+~~~sh
+docker pull ghcr.io/prycelabs/tinyc:stable
+docker run --rm --name tinyc --read-only --cap-drop=ALL --security-opt=no-new-privileges --memory=64m -p 127.0.0.1:8786:8080 ghcr.io/prycelabs/tinyc:stable
+~~~
+
+Visit [the demo](http://127.0.0.1:8786/). For a side-by-side preview, run this in a second terminal and open [nightly](http://127.0.0.1:8787/).
+
+~~~sh
+docker run --pull=always --rm --name tinyc-dev --read-only --cap-drop=ALL -p 127.0.0.1:8787:8080 ghcr.io/prycelabs/tinyc:nightly
+~~~
+
+To serve your own site, stop the demo and replace its public directory with a read-only mount. Run from the parent of a dedicated site folder containing index.html. Give UID 10001 read access and directory traversal permission.
+
+~~~sh
+docker run --rm --read-only --cap-drop=ALL -p 127.0.0.1:8786:8080 --mount "type=bind,src=$PWD/site,dst=/srv/tinyc/public,readonly" ghcr.io/prycelabs/tinyc:stable
+~~~
+
+The default Docker command enables /api/status. It returns server version, request count and uptime in seconds. Health checks count as requests. To disable the endpoint, add --no-healthcheck before the image name and append `tinyc --bind 0.0.0.0 --port 8080 --root public --log errors` after it. For virtual hosts, also mount each site directory and replace --root with --site options.
+
+### Operations and troubleshooting
+
+| Symptom or task | Check |
+| --- | --- |
+| Confirm the exact version | `docker exec tinyc tinyc --version` |
+| Updated files still look old | Restart the container to rebuild its in-memory file index |
+| New image available | Pull again and recreate the container. Restarting alone keeps the old image |
+| Missing file (404) | Check the extension, case, permissions, trailing slash and mount path |
+| Wrong host (421) | Use a Host header matching a configured site |
+| Too many requests (429) | Wait for tokens to refill and check shared proxy budgets |
+| Unhealthy container | Inspect `docker logs tinyc` and check that PORT and /api/status match the running command |
+
+[Native builds](#linux) · [Virtual hosts](#virtual-hosts) · [Configuration](#configuration-and-operations) · [Limits](#limits-and-security) · [Offline Docker release](#stable-docker-release)
+
 ## Linux
 
 From the project directory, build with a C11 compiler and POSIX threads.
@@ -55,6 +92,7 @@ Named sites require an exact case-insensitive hostname match. Unknown hosts rece
 | `--status` | Enable /api/status for a single site. Enabled automatically for the default loopback demo only |
 | `--check` | Load content and validate options without opening a listening port |
 | `--help` | Print usage and exit |
+| `--version` | Print the server version and exit |
 
 ## Configuration and operations
 
@@ -88,6 +126,15 @@ The process shares 1,024 IPv4 client slots across all sites. Fully replenished s
 ### Logging
 
 Use `log off` (default), `log errors` or `log all`, or the equivalent `--log` option. Request logs go to standard error. Each line contains Unix time, the selected response status and elapsed milliseconds. A zero status means no response was selected. These records do not confirm delivery. Request URLs, headers, cookies and client IP addresses are omitted. Startup errors are still reported when logging is off.
+
+## Supported file types
+
+| Content | Extensions |
+| --- | --- |
+| Pages and code | html, css, js, mjs, wasm |
+| Data and documents | json, txt, xml, pdf, webmanifest |
+| Images | png, jpg, jpeg, gif, webp, ico, svg, avif |
+| Fonts | woff, woff2 |
 
 ## Limits and security
 

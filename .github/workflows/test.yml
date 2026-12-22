@@ -59,6 +59,7 @@ jobs:
     timeout-minutes: 10
     permissions:
       contents: write
+      packages: write
     steps:
       - uses: actions/checkout@v4
         with:
@@ -67,6 +68,7 @@ jobs:
         run: |
           [[ "$GITHUB_REF_NAME" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
           version=${GITHUB_REF_NAME#v}
+          grep -Fx "#define TINYC_VERSION \"$version\"" server.c
           docker build --pull --label org.opencontainers.image.version="$version" --label org.opencontainers.image.revision="$GITHUB_SHA" -t tinyc:stable -t "tinyc:$version" .
           file="tinyc-$GITHUB_REF_NAME-linux-amd64.tar.gz"
           docker save tinyc:stable "tinyc:$version" | gzip > "$file"
@@ -87,3 +89,33 @@ jobs:
           gh release create "$GITHUB_REF_NAME" --verify-tag --title "TinyC $GITHUB_REF_NAME" \
             --notes "Stable Linux AMD64 Docker image. Load the tar.gz with docker load -i, then run docker compose -f compose.stable.yaml up -d --wait. Open http://127.0.0.1:8786/." \
             tinyc-*.tar.gz tinyc-*.tar.gz.sha256 compose.stable.yaml
+      - name: Publish version and stable channel
+        env:
+          TOKEN: ${{ github.token }}
+        run: |
+          echo "$TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+          repo=ghcr.io/prycelabs/tinyc
+          version=${GITHUB_REF_NAME#v}
+          docker tag tinyc:stable "$repo:$version"
+          docker push "$repo:$version"
+          docker tag tinyc:stable "$repo:stable"
+          docker push "$repo:stable"
+  publish-nightly:
+    if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+    needs: [linux, windows, nightly]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: tinyc-nightly-linux-amd64
+      - name: Publish tested nightly archive
+        env:
+          TOKEN: ${{ github.token }}
+        run: |
+          docker load -i tinyc-nightly.tar.gz
+          echo "$TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+          docker tag tinyc:nightly ghcr.io/prycelabs/tinyc:nightly
+          docker push ghcr.io/prycelabs/tinyc:nightly

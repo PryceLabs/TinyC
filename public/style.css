@@ -3,3 +3,8 @@ body { margin: 2rem 5%; font: 1rem/1.5 system-ui, sans-serif; }
 h1 { font-size: 1.5rem; }
 pre { font-size: .95rem; white-space: pre-wrap; overflow-wrap: anywhere; }
 button { font: inherit; padding: .4rem .8rem; cursor: pointer; }
+main { max-width: 42rem; margin: 3rem auto; }
+h2 { margin-top: 2rem; font-size: 1.15rem; }
+details { margin: 1.5rem 0; }
+summary { cursor: pointer; font-weight: 600; }
+code { overflow-wrap: anywhere; }

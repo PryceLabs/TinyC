@@ -51,6 +51,8 @@ try:
         rows = [json.loads(body) for body in clients.map(request, ["/api/status"] * 64)]
     assert len({row["requests"] for row in rows}) == 64
     assert all(row["uptime"] >= 0 for row in rows)
+    version = subprocess.check_output([exe, "--version"], text=True, timeout=4).strip()
+    assert version.startswith("TinyC/") and all(row["server"] == version for row in rows)
     print("TinyC standalone checks passed")
 finally:
     process.terminate()

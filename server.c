@@ -1,4 +1,5 @@
 #define _POSIX_C_SOURCE 200809L
+#define TINYC_VERSION "1.3.1"
 #define _CRT_SECURE_NO_WARNINGS
 #include <stdio.h>
 #include <stdlib.h>
@@ -136,10 +137,15 @@ static void usage(void) {
     puts("Usage: tinyc [--config FILE] [--check]\n"
          "   or: tinyc [--bind IPv4] [--port PORT] [--root DIR | --site HOST DIR ...]\n"
          "             [--rate N] [--burst N] [--log off|errors|all] [--status] [--check]\n"
+         "   or: tinyc --help | --version\n"
          "Defaults: 127.0.0.1:8787. Plain HTTP from ./public.");
 }
 
 int main(int argc, char **argv) {
+    if (argc == 2 && !strcmp(argv[1], "--version")) {
+        puts("TinyC/" TINYC_VERSION);
+        return 0;
+    }
     if (argc == 2 && !strcmp(argv[1], "--help")) {
         usage();
         return 0;
