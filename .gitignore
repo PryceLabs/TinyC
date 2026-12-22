@@ -1,0 +1,7 @@
+/tinyc
+/tinyc.exe
+*.o
+*.obj
+.env*
+*.key
+*.pem
