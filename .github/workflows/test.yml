@@ -15,3 +15,4 @@ jobs:
       - run: clang -std=c11 -Wall -Wextra server.c -lws2_32 -o tinyc.exe
       - run: python tests/smoke.py tinyc.exe
       - run: python tests/sites.py tinyc.exe
+      - run: python tests/operations.py tinyc.exe

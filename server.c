@@ -70,24 +70,50 @@ static int write_all(Socket client, const char *data, int size) {
     return 1;
 }
 
+static int allowed(unsigned ip);
+static _Thread_local unsigned response_code;
 static void reply(Socket client, int head, const char *status, const char *type, const char *body,
                   int length) {
+    response_code = (unsigned)atoi(status);
     char header[1024];
     int n = snprintf(header, sizeof header,
                      "HTTP/1.1 %s\r\nServer: TinyC\r\nContent-Type: %s\r\n"
-                     "Content-Length: %d\r\nConnection: close\r\nCache-Control: no-store\r\n"
+                     "Content-Length: %d\r\nConnection: close\r\n%sCache-Control: no-store\r\n"
                      "Content-Security-Policy: default-src 'self'; img-src 'self' data:; "
                      "frame-ancestors 'none'; base-uri 'none'; form-action 'none'\r\n"
                      "Referrer-Policy: no-referrer\r\n"
                      "Allow: GET, HEAD\r\nX-Content-Type-Options: nosniff\r\n\r\n",
-                     status, type, length);
+                     status, type, length, response_code == 429 ? "Retry-After: 1\r\n" : "");
     if (n <= 0 || (size_t)n >= sizeof header)
         return;
     if (write_all(client, header, n) && !head)
         write_all(client, body, length);
 }
 
+static int valid_host(const char *s);
+#include "config.h"
+#include "limits.h"
 #include "request.h"
+
+static Socket accept_client(Socket listener) {
+    struct sockaddr_in peer = {0};
+#ifdef _WIN32
+    int size = sizeof peer;
+#else
+    socklen_t size = sizeof peer;
+#endif
+    Socket client = accept(listener, (struct sockaddr *)&peer, &size);
+    if (client == INVALID_SOCKET)
+        return client;
+    unsigned long long begin = clock_ms();
+    response_code = 0;
+    serve(client, ntohl(peer.sin_addr.s_addr));
+    CLOSE(client);
+    if (log_level == 2 || (log_level == 1 && (!response_code || response_code >= 400)))
+        fprintf(stderr, "time=%lld status=%u duration_ms=%llu\n", (long long)time(NULL),
+                response_code, clock_ms() - begin);
+    return client;
+}
 
 #ifndef _WIN32
 // A fixed pool limits concurrent work and memory use.
@@ -95,68 +121,31 @@ static void *worker(void *arg) {
     const Socket listener = *(Socket *)arg;
 
     for (;;) {
-        Socket client = accept(listener, NULL, NULL);
+        Socket client = accept_client(listener);
         if (client < 0) {
             if (errno != EINTR)
                 sleep(1);
             continue;
         }
-        serve(client);
-        CLOSE(client);
     }
     return NULL;
 }
 #endif
 
 static void usage(void) {
-    puts("Usage: tinyc [--bind IPv4] [--port 1-65535] [--root DIR | --site HOST DIR ...] "
-         "[--status] [--check]\n"
-         "Defaults: 127.0.0.1:8787. Serves plain HTTP from ./public.");
+    puts("Usage: tinyc [--config FILE] [--check]\n"
+         "   or: tinyc [--bind IPv4] [--port PORT] [--root DIR | --site HOST DIR ...]\n"
+         "             [--rate N] [--burst N] [--log off|errors|all] [--status] [--check]\n"
+         "Defaults: 127.0.0.1:8787. Plain HTTP from ./public.");
 }
 
 int main(int argc, char **argv) {
-    const char *host = "127.0.0.1";
-    unsigned long port = 8787;
-    const char *root = NULL;
-    int check_only = 0;
-    for (int i = 1; i < argc; i++) {
-        if (!strcmp(argv[i], "--help")) {
-            usage();
-            return 0;
-        } else if (!strcmp(argv[i], "--root") && i + 1 < argc && !site_count && !root) {
-            root = argv[++i];
-        } else if (!strcmp(argv[i], "--site") && i + 2 < argc && !root && site_count < MAX_SITES) {
-            const char *name = argv[++i];
-            if (!valid_host(name))
-                return 2;
-            for (int j = 0; j < site_count; j++)
-                if (!ci_cmp(name, sites[j].name))
-                    return 2;
-            sites[site_count++] = (Site){name, argv[++i]};
-        } else if (!strcmp(argv[i], "--check")) {
-            check_only = 1;
-        } else if (!strcmp(argv[i], "--status")) {
-            status_enabled = 1;
-        } else if (!strcmp(argv[i], "--bind") && i + 1 < argc) {
-            host = argv[++i];
-        } else if (!strcmp(argv[i], "--port") && i + 1 < argc) {
-            const char *value = argv[++i];
-            port = strtoul(value, NULL, 10);
-            if (!port || port > 65535 || strspn(value, "0123456789") != strlen(value)) {
-                usage();
-                return 2;
-            }
-        } else {
-            usage();
-            return 2;
-        }
+    if (argc == 2 && !strcmp(argv[1], "--help")) {
+        usage();
+        return 0;
     }
-    if (!site_count) {
-        if (!root && !strncmp(host, "127.", 4))
-            status_enabled = 1;
-        sites[site_count++] = (Site){NULL, root ? root : "public"};
-    } else if (status_enabled) {
-        fprintf(stderr, "Status unavailable in multi-site mode\n");
+    if (!configure(argc, argv)) {
+        usage();
         return 2;
     }
     if (!load_assets())
@@ -204,11 +193,9 @@ int main(int argc, char **argv) {
     worker(&listener);
 #else
     for (;;) {
-        Socket client = accept(listener, NULL, NULL);
+        Socket client = accept_client(listener);
         if (client == INVALID_SOCKET)
             continue;
-        serve(client);
-        CLOSE(client);
     }
 #endif
 }

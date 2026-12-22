@@ -5,3 +5,5 @@
 .env*
 *.key
 *.pem
+*.conf
+*.log

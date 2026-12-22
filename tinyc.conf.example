@@ -1,0 +1,15 @@
+# Start with: tinyc --config tinyc.conf.example
+# Relative paths start at the working directory.
+bind 127.0.0.1
+port 8787
+root public
+status on
+log errors
+
+# Per client IPv4 address. Allow a short burst, then refill 20 requests/second.
+rate 20
+burst 60
+
+# To host several sites, remove root and status above, then uncomment:
+# site example.test ./example
+# site docs.test ./docs

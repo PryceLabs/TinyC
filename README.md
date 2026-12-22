@@ -56,6 +56,39 @@ Named sites require an exact case-insensitive hostname match. Unknown hosts rece
 | `--check` | Load content and validate options without opening a listening port |
 | `--help` | Print usage and exit |
 
+## Configuration and operations
+
+Copy `tinyc.conf.example` to `tinyc.conf`, edit the copy, then validate it before starting.
+
+~~~sh
+./tinyc --config tinyc.conf --check
+./tinyc --config tinyc.conf
+~~~
+
+Use either a configuration file or command-line settings. Only `--check` can accompany `--config`. Restart after changes. The plain-text file is limited to 32 KiB. Use one directive per line. Blank lines and lines starting with `#` are ignored. Relative paths start at the working directory. Directory paths may include spaces, without quotes. Specify one `root` or one or more `site` lines. Other directives may appear once.
+
+~~~text
+bind 127.0.0.1
+port 8787
+site blog.test ./blog
+site docs.test ./docs
+log errors
+rate 20
+burst 60
+~~~
+
+For a single site replace both site lines with `root public`. The status endpoint is disabled for configured sites unless you set `status on` in single-site mode.
+
+### Request limits
+
+Use `rate` and `burst` in the file or `--rate 20 --burst 60` on the command line. The example starts each client with 60 requests and restores 20 per second up to that maximum. Each parsed request spends one token. Excess requests receive HTTP 429 with a one-second Retry-After header. By default limiting is off. Rate accepts 0 to 100000. Burst requires a positive rate, accepts 1 to 100000 and defaults to the rate.
+
+The process shares 1,024 IPv4 client slots across all sites. Fully replenished slots can be reused. New clients receive 429 when no slot is available. Addresses come from the TCP connection and stay in memory. Forwarded headers are ignored, so clients behind one proxy or NAT share a budget. This limits requests after header parsing and does not prevent connection floods.
+
+### Logging
+
+Use `log off` (default), `log errors` or `log all`, or the equivalent `--log` option. Request logs go to standard error. Each line contains Unix time, the selected response status and elapsed milliseconds. A zero status means no response was selected. These records do not confirm delivery. Request URLs, headers, cookies and client IP addresses are omitted. Startup errors are still reported when logging is off.
+
 ## Limits and security
 
 TinyC serves **plain HTTP**. There is no TLS, authentication, PHP, CGI or upload support. Keep it on a trusted network. Do not use it for credentials, sensitive data or untrusted tenants.
@@ -69,7 +102,7 @@ TinyC serves **plain HTTP**. There is no TLS, authentication, PHP, CGI or upload
 
 ## Testing
 
-Run `make test` on Linux or `python tests/smoke.py tinyc.exe` after building on Windows. The tests use Python 3 and its standard library to start a separate server on a temporary loopback port, validate routes and headers, and check concurrent status requests. On Windows also run `python tests/sites.py tinyc.exe` for virtual hosts and file isolation. Linux runs both suites with `make test`.
+Run `make test` on Linux or `python tests/smoke.py tinyc.exe` after building on Windows. The tests use Python 3 and its standard library to start a separate server on a temporary loopback port, validate routes and headers, and check concurrent status requests. On Windows also run `python tests/sites.py tinyc.exe` and `python tests/operations.py tinyc.exe` for site isolation, configuration, request limits and logging. Linux runs all three suites with `make test`.
 
 ## Optional Linux service
 

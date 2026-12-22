@@ -72,7 +72,7 @@ static int parse_headers(char *line, int http11, int *site) {
     return 1;
 }
 
-static void serve(Socket client) {
+static void serve(Socket client, unsigned ip) {
     char input[8192] = {0};
     size_t used = 0;
     unsigned long long start = clock_ms();
@@ -112,6 +112,10 @@ static void serve(Socket client) {
     int head = !strcmp(input, "HEAD");
     if (!parse_headers(end + 2, !strcmp(version, "HTTP/1.1"), &site))
         goto bad;
+    if (!allowed(ip)) {
+        reply(client, head, "429 Too Many Requests", "text/plain", "Too many requests", 17);
+        return;
+    }
     if (site < 0) {
         reply(client, head, "421 Misdirected Request", "text/plain", "Unknown host", 12);
         return;
@@ -125,7 +129,7 @@ static void serve(Socket client) {
     if (status_enabled && !strcmp(path, "/api/status")) {
         char json[160];
         int n = snprintf(json, sizeof json,
-                         "{\"server\":\"TinyC/1.2\",\"requests\":%llu,\"uptime\":%.0f}", count,
+                         "{\"server\":\"TinyC/1.3\",\"requests\":%llu,\"uptime\":%.0f}", count,
                          difftime(time(NULL), started));
         if (n > 0 && n < (int)sizeof json)
             reply(client, head, "200 OK", "application/json", json, n);
