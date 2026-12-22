@@ -1,0 +1,10 @@
+**
+!Makefile
+!server.c
+!config.h
+!limits.h
+!sites.h
+!request.h
+!public/index.html
+!public/style.css
+!public/app.js

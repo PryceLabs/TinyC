@@ -1,0 +1,13 @@
+name: tinyc-nightly
+services:
+  tinyc:
+    build: .
+    image: tinyc:nightly
+    ports:
+      - "127.0.0.1:8787:8080"
+    read_only: true
+    cap_drop: [ALL]
+    security_opt:
+      - no-new-privileges:true
+    pids_limit: 32
+    mem_limit: 64m

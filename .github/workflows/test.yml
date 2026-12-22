@@ -1,5 +1,10 @@
 name: TinyC
-on: [push, pull_request]
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+  schedule:
+    - cron: "17 7 * * *"
 permissions:
   contents: read
 jobs:
@@ -16,3 +21,33 @@ jobs:
       - run: python tests/smoke.py tinyc.exe
       - run: python tests/sites.py tinyc.exe
       - run: python tests/operations.py tinyc.exe
+  nightly:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Build and test the restricted container
+        run: |
+          docker compose build --pull
+          docker compose up --no-build --wait --wait-timeout 60
+          curl -fsS http://127.0.0.1:8787/api/status | grep -F TinyC
+          for file in index.html style.css app.js; do
+            curl -fsS "http://127.0.0.1:8787/$file" | cmp - "public/$file"
+          done
+          docker run -d --name port-test -e PORT=10000 -p 127.0.0.1:8788:10000 tinyc:nightly
+          curl --retry 5 --retry-connrefused -fsS http://127.0.0.1:8788/ | cmp - public/index.html
+      - if: always()
+        run: |
+          docker compose logs
+          docker compose down
+          docker rm -f port-test || true
+      - if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+        run: docker save tinyc:nightly | gzip > tinyc-nightly.tar.gz
+      - uses: actions/upload-artifact@v4
+        if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+        with:
+          name: tinyc-nightly-linux-amd64
+          path: tinyc-nightly.tar.gz
+          retention-days: 7

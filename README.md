@@ -111,3 +111,36 @@ Copy the executable and public directory to `/opt/tinyc/`. Install `tinyc.servic
 ## Benchmarking
 
 With the default server running, use `ab -n 10000 -c 4 http://127.0.0.1:8787/` for a short loopback test. Report the machine, client count, throughput, latency and failed requests together. Loopback results exclude network latency.
+
+## Docker nightly preview
+
+From the repository root with Docker Compose v2 and Linux containers:
+
+```sh
+docker compose up --build -d --wait
+curl http://127.0.0.1:8787/api/status
+docker compose down
+```
+
+Open http://127.0.0.1:8787/ before stopping the service. Compose limits access
+to this machine and runs TinyC as an unprivileged user with a read-only
+filesystem, no Linux capabilities and a 64 MiB memory limit.
+
+GitHub Actions builds on main pushes, manual runs and daily at 07:17 UTC.
+For a prebuilt image, download tinyc-nightly-linux-amd64 from a successful
+main run under Actions > TinyC. Extract the ZIP, then run these commands
+in the repository with the extracted file present:
+
+```sh
+docker load -i tinyc-nightly.tar.gz
+docker compose up --no-build -d --wait
+```
+
+Artifacts expire after seven days. The development tag tinyc:nightly
+does not change stable releases. The image serves the bundled demo over
+HTTP and exposes basic request and uptime counters at /api/status.
+
+For an optional public preview, connect this repository as a Render
+Blueprint using render.yaml. Render builds main after checks pass and
+supplies PORT. The public demo exposes the same counters. Compose limits
+apply only to local Compose runs.

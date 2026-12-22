@@ -1,0 +1,9 @@
+services:
+  - type: web
+    name: tinyc-nightly
+    runtime: docker
+    branch: main
+    plan: free
+    dockerfilePath: ./Dockerfile
+    healthCheckPath: /api/status
+    autoDeployTrigger: checksPass
