@@ -8,3 +8,9 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - run: make test
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: clang -std=c11 -Wall -Wextra server.c -lws2_32 -o tinyc.exe
+      - run: python tests/smoke.py tinyc.exe

@@ -1,11 +1,11 @@
 [Unit]
-Description=TinyC for cassemble.nokaangel.dev
+Description=TinyC standalone HTTP server
 After=network.target
 
 [Service]
 DynamicUser=yes
-WorkingDirectory=/opt/cassemble
-ExecStart=/opt/cassemble/tinyc
+WorkingDirectory=/opt/tinyc
+ExecStart=/opt/tinyc/tinyc --bind 127.0.0.1 --port 8787
 Restart=on-failure
 NoNewPrivileges=yes
 ProtectSystem=strict

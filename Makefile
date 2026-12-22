@@ -4,8 +4,8 @@ CFLAGS ?= -std=c11 -O2 -Wall -Wextra -Wpedantic -fstack-protector-strong -D_FORT
 tinyc: server.c
 	$(CC) $(CFLAGS) -pthread $< -o $@
 run: tinyc
-	./tinyc
+	./tinyc $(ARGS)
 test: tinyc
-	sh tests/smoke.sh
+	python3 tests/smoke.py ./tinyc
 clean:
 	$(RM) tinyc
