@@ -1,4 +1,4 @@
-/* A single bounded, bodyless HTTP request per connection. */
+/* Bounded, bodyless HTTP/1.x requests. */
 static int valid_host(const char *s) {
     if (!*s || strlen(s) > 253)
         return 0;
@@ -20,7 +20,8 @@ static int valid_host(const char *s) {
 
 typedef struct {
     const char *validator, *range;
-    int ignore_range;
+    int ignore_range, close, encoding_seen;
+    char *encoding;
 } Conditions;
 
 static int parse_headers(char *line, int http11, int *site, Conditions *cond) {
@@ -59,6 +60,11 @@ static int parse_headers(char *line, int http11, int *site, Conditions *cond) {
             }
             if (!valid_host(host))
                 return 0;
+        } else if (!ci_cmp(line, "Connection")) {
+            if (ci_cmp(value, "keep-alive"))
+                cond->close = 1;
+        } else if (!ci_cmp(line, "Accept-Encoding")) {
+            cond->encoding = cond->encoding_seen++ ? NULL : value;
         } else if (!ci_cmp(line, "If-None-Match")) {
             cond->validator = cond->validator ? "" : value;
         } else if (!ci_cmp(line, "Range")) {
@@ -142,12 +148,79 @@ static int byte_range(const char *p, int size, int *first, int *last) {
     return 1;
 }
 
+static int quality(char *q) {
+    if (!q)
+        return 1000;
+    q += strspn(q, " \t");
+    if ((*q != 'q' && *q != 'Q') || q[1] != '=' || (q[2] != '0' && q[2] != '1'))
+        return 0;
+    int n = q[2] == '1' ? 1000 : 0;
+    q += 3;
+    if (*q == '.') {
+        q++;
+        for (int scale = 100; scale && *q >= '0' && *q <= '9'; scale /= 10)
+            n += (*q++ - '0') * scale;
+    }
+    return q[strspn(q, " \t")] || n > 1000 ? 0 : n;
+}
+
+static const Asset *variant(const Asset *a, char *list, const char **encoding) {
+    int br = -1, gzip = -1, plain = -1, wildcard = -1;
+    while (list && *list) {
+        char *token = list + strspn(list, " \t");
+        list = strchr(token, ',');
+        if (list)
+            *list++ = 0;
+        char *q = strchr(token, ';');
+        if (q)
+            *q++ = 0;
+        char *end = token + strlen(token);
+        while (end > token && (end[-1] == ' ' || end[-1] == '\t'))
+            *--end = 0;
+        if (!ci_cmp(token, "br")) br = quality(q);
+        if (!ci_cmp(token, "gzip")) gzip = quality(q);
+        if (!ci_cmp(token, "identity")) plain = quality(q);
+        if (!strcmp(token, "*")) wildcard = quality(q);
+    }
+    if (plain < 0 && wildcard == 0)
+        plain = 0;
+    int best = plain;
+    const Asset *chosen = plain ? a : NULL;
+    for (int i = 0; i < 2; i++) {
+        int score = i ? gzip : br;
+        if (score < 0) score = wildcard;
+        if (score <= 0 || score < best || (score == best && chosen != a))
+            continue;
+        char path[PATH_CAP];
+        if (snprintf(path, sizeof path, "%s.%s", a->url, i ? "gz" : "br") >= (int)sizeof path)
+            continue;
+        const Asset *v = lookup(a->site, path);
+        if (v) {
+            chosen = v;
+            best = score;
+            *encoding = i ? "Content-Encoding: gzip\r\n" : "Content-Encoding: br\r\n";
+        }
+    }
+    return chosen;
+}
+
 static void serve_asset(Socket client, int head, const Asset *a, const Conditions *cond) {
+    const char *type = a->type, *encoding = "";
+    if (precompressed && cond->encoding) {
+        const Asset *v = variant(a, cond->encoding, &encoding);
+        if (!v) {
+            error_page(client, head, a->site, "406 Not Acceptable",
+                       "No acceptable encoding is available.", "Vary: Accept-Encoding\r\n");
+            return;
+        }
+        a = v;
+    }
     char tag[48], fields[192];
     snprintf(tag, sizeof tag, "\"%016llx-%d\"", a->fingerprint, a->size);
-    int n = snprintf(fields, sizeof fields, "ETag: W/%s\r\nAccept-Ranges: bytes\r\n", tag);
+    int n = snprintf(fields, sizeof fields, "ETag: W/%s\r\nAccept-Ranges: bytes\r\n%s%s", tag,
+                     precompressed ? "Vary: Accept-Encoding\r\n" : "", encoding);
     if (matches(cond->validator, tag)) {
-        respond(client, head, "304 Not Modified", a->type, NULL, a->size, fields, 1);
+        respond(client, head, "304 Not Modified", type, NULL, a->size, fields, 1);
         return;
     }
     int first, last;
@@ -159,41 +232,13 @@ static void serve_asset(Socket client, int head, const Asset *a, const Condition
     } else if (range) {
         snprintf(fields + n, sizeof fields - n, "Content-Range: bytes %d-%d/%d\r\n",
                  first, last, a->size);
-        respond(client, 0, "206 Partial Content", a->type, a->data + first,
+        respond(client, 0, "206 Partial Content", type, a->data + first,
                 last - first + 1, fields, 1);
     } else
-        respond(client, head, "200 OK", a->type, a->data, a->size, fields, 1);
+        respond(client, head, "200 OK", type, a->data, a->size, fields, 1);
 }
 
-static void serve(Socket client, unsigned ip) {
-    char input[8192] = {0};
-    int head = 0;
-    size_t used = 0;
-    unsigned long long start = clock_ms();
-    while (!strstr(input, "\r\n\r\n")) {
-        if (used == sizeof input - 1) {
-            error_page(client, head, -1, "431 Request Header Fields Too Large",
-                       "Reduce the size of the request headers and try again.", "");
-            return;
-        }
-        int n;
-#ifdef TINYC_TLS
-        if (session)
-            n = tls_io(client, start, input + used, NULL, (int)(sizeof input - 1 - used));
-        else
-#endif
-        {
-            if (!remaining(client, SO_RCVTIMEO, start))
-                return;
-            n = (int)recv(client, input + used, (int)(sizeof input - 1 - used), 0);
-        }
-        if (n <= 0)
-            return;
-        head = !strncmp(input, "HEAD ", 5);
-        if (memchr(input, 0, (size_t)n))
-            goto bad;
-        used += (size_t)n;
-    }
+static void process_request(Socket client, unsigned ip, char *input, int head, int more) {
     char *end = strstr(input, "\r\n");
     *end = 0;
     char *path = strchr(input, ' ');
@@ -222,6 +267,10 @@ static void serve(Socket client, unsigned ip) {
     Conditions cond = {0};
     if (!parse_headers(end + 2, !strcmp(version, "HTTP/1.1"), &site, &cond))
         goto bad;
+    if (!permitted(ip)) {
+        error_page(client, head, -1, "403 Forbidden", "Access denied.", "");
+        return;
+    }
     if (!allowed(ip)) {
         error_page(client, head, site, "429 Too Many Requests",
                    "Wait a moment before trying again.", "Retry-After: 1\r\n");
@@ -237,6 +286,7 @@ static void serve(Socket client, unsigned ip) {
                    "This resource accepts GET and HEAD requests.", "");
         return;
     }
+    reuse = more && !cond.close && !strcmp(version, "HTTP/1.1");
     unsigned long long count = ++requests;
     char *query = strchr(path, '?');
     if (query)
@@ -259,6 +309,15 @@ static void serve(Socket client, unsigned ip) {
                    "This site is undergoing maintenance. Please try again later.", retry);
         return;
     }
+    for (unsigned i = 0; i < rewrite_count; i++)
+        if (!strcmp(path, rewrites[i].from)) {
+            path = (char *)rewrites[i].to;
+            break;
+        }
+#ifdef TINYC_GATEWAY
+    if (gateway_request(client, head, path, query))
+        return;
+#endif
     char index[PATH_CAP];
     if (path[strlen(path) - 1] == '/') {
         if (snprintf(index, sizeof index, "%sindex.html", path) >= (int)sizeof index) {
@@ -268,7 +327,7 @@ static void serve(Socket client, unsigned ip) {
         path = index;
     }
     const Asset *asset = lookup(site, path);
-    if (asset) {
+    if (asset && strcmp(asset->type, "sidecar")) {
         serve_asset(client, head, asset, &cond);
         return;
     }
@@ -297,4 +356,60 @@ internal:
 bad:
     error_page(client, head, -1, "400 Bad Request",
                "The server could not read this request. Check the address and try again.", "");
+}
+
+static void serve(Socket client, unsigned ip) {
+    char input[8192] = {0};
+    size_t used = 0;
+    for (unsigned request = 0; request < keepalive; request++) {
+        unsigned long long begin = clock_ms();
+        unsigned long long start = begin;
+        response_code = reuse = 0;
+        char *end;
+        while (!(end = strstr(input, "\r\n\r\n"))) {
+            if (used == sizeof input - 1) {
+                error_page(client, !strncmp(input, "HEAD ", 5), -1,
+                           "431 Request Header Fields Too Large", "Reduce the request headers.", "");
+                return;
+            }
+            int n;
+            unsigned long long deadline = request && !used ? start - (3000 - idle_ms) : start;
+#ifdef TINYC_TLS
+            if (session)
+                n = tls_io(client, deadline, input + used, NULL, (int)(sizeof input - 1 - used));
+            else
+#endif
+            {
+                if (!remaining(client, SO_RCVTIMEO, deadline))
+                    return;
+                n = (int)recv(client, input + used, (int)(sizeof input - 1 - used), 0);
+            }
+            if (n <= 0)
+                return;
+            if (memchr(input + used, 0, (size_t)n)) {
+                error_page(client, !strncmp(input, "HEAD ", 5), -1, "400 Bad Request",
+                           "Invalid request.", "");
+                return;
+            }
+            used += (size_t)n;
+            input[used] = 0;
+        }
+        size_t consumed = (size_t)(end - input) + 4;
+        char next = input[consumed];
+        input[consumed] = 0;
+        process_request(client, ip, input, !strncmp(input, "HEAD ", 5), request + 1 < keepalive);
+        if (log_level == 2 || (log_level == 1 && (!response_code || response_code >= 400)))
+            fprintf(stderr, "time=%lld status=%u duration_ms=%llu\n", (long long)time(NULL),
+                    response_code, clock_ms() - begin);
+#ifndef _WIN32
+        if (draining)
+            return;
+#endif
+        if (!reuse)
+            return;
+        input[consumed] = next;
+        used -= consumed;
+        memmove(input, input + consumed, used);
+        input[used] = 0;
+    }
 }

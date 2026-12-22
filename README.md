@@ -4,7 +4,7 @@ A standalone HTTP server written in C. One executable listens on an IPv4 socket,
 
 ## Quick start with Docker
 
-Choose **stable** for a released build, **nightly** for the latest tested main build, or **1.5.0** to pin this release. Images target Linux AMD64. Docker Desktop users should select Linux containers.
+Choose **stable** for a released build, **nightly** for the latest tested main build, or **1.6.0** to pin this release. Images target Linux AMD64. Docker Desktop users should select Linux containers.
 
 ~~~sh
 docker pull ghcr.io/prycelabs/tinyc:stable
@@ -103,7 +103,7 @@ Copy `tinyc.conf.example` to `tinyc.conf`, edit the copy, then validate it befor
 ./tinyc --config tinyc.conf
 ~~~
 
-Use either a configuration file or command-line settings. Only `--check` can accompany `--config`. Restart after changes. The plain-text file is limited to 32 KiB. Use one directive per line. Blank lines and lines starting with `#` are ignored. Relative paths start at the working directory. Directory paths may include spaces, without quotes. Specify one `root` or one or more `site` lines. Other directives may appear once.
+Use either a configuration file or command-line settings. Only `--check` can accompany `--config`. Restart after changes. The plain-text file is limited to 32 KiB. Use one directive per line. Blank lines and lines starting with `#` are ignored. Relative paths start at the working directory. Directory paths may include spaces, without quotes. Specify one `root` or one or more `site` lines. Repeat site, allow, deny, rewrite and gateway as documented. Other directives may appear once.
 
 ~~~text
 bind 127.0.0.1
@@ -127,6 +127,71 @@ The process shares 1,024 IPv4 client slots across all sites. Fully replenished s
 
 Use `log off` (default), `log errors` or `log all`, or the equivalent `--log` option. Request logs go to standard error. Each line contains Unix time, the selected response status and elapsed milliseconds. A zero status means no response was selected. These records do not confirm delivery. Request URLs, headers, cookies and client IP addresses are omitted. Startup errors are still reported when logging is off.
 
+## Choosing a build
+
+| Build | Features | Requirements |
+| --- | --- | --- |
+| make tinyc | Static files, precompressed assets, rewrites, access rules, keep-alive | C11 and threads |
+| make tinyc-tls | Static features and optional native HTTPS | Linux and OpenSSL 3 headers |
+| make tinyc-full | Static features, optional HTTPS and local FastCGI | Linux and OpenSSL 3 headers |
+| Published Docker images | Standard static HTTP build | Linux AMD64 |
+
+Use the [configuration examples](https://github.com/PryceLabs/TinyC/tree/main/examples) as starting points. Always run the chosen binary with --config FILE --check before a deployment. Unsupported settings cause startup to fail. Check mode does not contact workers or test certificate trust.
+
+## Connections and compression
+
+~~~text
+keepalive 8
+idle-ms 500
+precompressed on
+hide-server on
+rewrite /manual /docs/index.html
+~~~
+
+- keepalive limits HTTP/1.1 requests per connection, from 1 to 100. Default 1 closes immediately. Errors, HTTP/1.0 and Connection: close end reuse. Idle connections occupy a worker. Start with low values, especially on Windows.
+- idle-ms sets the wait for the next request, from 100 to 3000 milliseconds. Default 1000. Each request still passes through access checks and rate limits.
+- hide-server on removes the Server header. It does not conceal the product on built-in pages or the optional status endpoint.
+- rewrite accepts up to 32 exact paths. The first match changes the internal path once, preserving the query. Rules apply across hosts before file and gateway lookup. No regular expressions, chained rewrites, remote targets or per-directory configuration files. Use a file or directory index as the target. Avoid aliases to privileged endpoints.
+- precompressed on loads .gz and .br siblings into the existing file budget. Clients negotiate with Accept-Encoding. Brotli wins equal quality preferences. The selected file has its own ETag, size and byte ranges. Direct sidecar URLs return 404. Without an acceptable variant and with identity disabled, TinyC returns 406. Regenerate sidecars whenever the original changes. TinyC trusts these files and never compresses during a request.
+
+~~~sh
+gzip -9 -c public/index.html > public/index.html.gz
+brotli -f -o public/index.html.br public/index.html
+./tinyc --config examples/static.conf.example
+~~~
+
+The Brotli command is optional. In another terminal:
+
+~~~sh
+curl -I -H 'Accept-Encoding: gzip' http://127.0.0.1:8787/home
+curl -I -H 'Accept-Encoding: br' http://127.0.0.1:8787/
+~~~
+
+## Access controls
+
+~~~text
+allow 127.0.0.1/32
+allow 192.168.1.0/24
+deny 192.168.1.90/32
+~~~
+
+Up to 32 IPv4 network rules apply to the entire listener. Any allow rule makes other addresses forbidden. Deny wins even when an allow also matches. Use the actual network address with a CIDR prefix. The peer is the direct TCP client. Behind a proxy, apply visitor restrictions there too. TinyC ignores forwarded IP headers. Rate limits and network rules do not protect against connection or handshake floods.
+
+## Graceful reloads
+
+Use the optional Linux supervisor with Python 3. No Python process is needed for a standalone server.
+
+~~~sh
+python3 tools/supervise.py ./tinyc examples/static.conf.example &
+pid=$!
+kill -HUP "$pid"
+kill -TERM "$pid"
+~~~
+
+Send HUP after changing files, certificates or configuration. The supervisor keeps the socket open, starts a fresh process and waits up to 10 seconds for readiness. A failed start leaves the previous process running. The old process gets up to 25 seconds to drain. Counters and rate buckets reset. Budget memory for both generations plus Python. The listener address and port must match the supervisor flags --bind and --port. Restart to change the listener. Only send HUP to the supervisor. The plain binary has no HUP handler.
+
+For systemd see [supervised.service](https://github.com/PryceLabs/TinyC/blob/main/examples/supervised.service). Install the binary, public tree and tools/supervise.py under /opt/tinyc and the configuration at /etc/tinyc/site.conf. This unit is for static sites. After reload check the journal for Reload complete or Reload rejected.
+
 ## Error pages
 
 TinyC includes plain HTML error pages that work without JavaScript, stylesheets or other files. Error responses use no-store and preserve the HTTP status. HEAD returns headers without the page body.
@@ -134,6 +199,10 @@ TinyC includes plain HTML error pages that work without JavaScript, stylesheets 
 | Code | When TinyC sends it |
 | --- | --- |
 | 400 | Malformed request or invalid headers |
+| 403 | Blocked by a listener access rule |
+| 406 | No acceptable precompressed representation |
+| 502 | Gateway unavailable or invalid output |
+| 504 | Gateway exceeded its deadline |
 | 404 | No file at this address |
 | 405 | Method other than GET or HEAD |
 | 414 | Directory index path or redirect target too long |
@@ -179,15 +248,60 @@ tls-key /etc/tinyc/privkey.pem
 log errors
 ~~~
 
-The same settings work as --tls-cert and --tls-key on the command line. Both paths are required to enable HTTPS. Omitting both selects plain HTTP. Missing files and mismatched pairs stop startup. Use a PEM certificate chain with the leaf first and an unencrypted PEM key readable only by the service and its administrator. Keep both outside every public directory and container build context.
+The same settings work as --tls-cert and --tls-key on the command line. Both paths are required to enable HTTPS. Omit both paths and all TLS policy options for plain HTTP. Missing files and mismatched pairs stop startup. Use a PEM certificate chain with the leaf first and an unencrypted PEM key readable only by the service and its administrator. Keep both outside every public directory and container build context.
 
-One listener uses one certificate chain for all hostnames. Use a certificate covering each configured name. The TLS build accepts TLS 1.2 and 1.3 and serves HTTP/1.x. It has a three-second handshake budget. Certificate issuance, renewal and DNS are external. Restart after replacing the files. The check command verifies loading and key pairing. Verify hostname, expiry and trust separately with a client. For example, replace example.org with a name on your certificate.
+One listener uses one certificate chain for all hostnames. Use a certificate covering each configured name. The TLS build accepts TLS 1.2 and 1.3 and serves HTTP/1.x. The handshake budget defaults to three seconds. Certificate issuance, renewal and DNS are external. Restart after replacing the files. The check command verifies loading and key pairing. Verify hostname, expiry and trust separately with a client. For example, replace example.org with a name on your certificate.
 
 ~~~sh
 curl --resolve example.org:8443:127.0.0.1 https://example.org:8443/
 ~~~
 
 The TLS test uses Python 3 and the openssl command to generate temporary loopback certificates. No test key is installed.
+
+### TLS policy
+
+| Setting | Default | Accepted values |
+| --- | --- | --- |
+| tls-min | 1.2 | 1.2 or 1.3 |
+| handshake-ms | 3000 | 100 to 10000 |
+| hsts | off | 0 disables the header, 1 to 31536000 sets max-age in seconds |
+
+Enable HSTS only on working native HTTPS listeners after verifying the certificate and renewal process. It applies to the hostname beyond this one port. Removing the header does not clear an existing browser policy. Use the public TLS terminator for HSTS when running behind a proxy. See the [HTTPS example](https://github.com/PryceLabs/TinyC/blob/main/examples/https.conf.example).
+
+## PHP and CGI
+
+The optional full build is a limited FastCGI client for trusted read-only pages. TinyC does not launch interpreters. It sends requests to existing workers over private Unix sockets. Routes are disabled until explicitly configured. Do not expose FPM or fcgiwrap directly to the network.
+
+~~~sh
+make tinyc-full
+./tinyc-full --config examples/gateway.conf.example --check
+./tinyc-full --config examples/gateway.conf.example
+~~~
+
+Prepare the directories, workers and scripts first. Use an unprivileged TinyC account, a separate worker account and administrator-owned scripts. Keep the script and socket directories unwritable by web users. Give only the TinyC service access to connect to each socket. Restrict filesystem access and outbound networking in the worker service. Size worker pools separately and set backend execution deadlines. A disconnected client does not guarantee a script stops.
+
+~~~text
+root /srv/tinyc/public
+gateway-timeout 1500
+gateway-limit 65536
+gateway /hello /run/tinyc-php/worker.sock /srv/tinyc/scripts/hello.php
+gateway /clock /run/tinyc-cgi/worker.sock /srv/tinyc/scripts/clock.cgi
+~~~
+
+1. Put an index.html in the public directory. Pick one explicit root and remove unused routes. Named sites cannot use gateways. Keep all scripts outside the public directory. Paths must be absolute, without spaces, symlinks or dot segments. Files must be regular, single-link and not group or world writable.
+2. For PHP, adapt the [example FPM pool](https://github.com/PryceLabs/TinyC/blob/main/examples/php-fpm.pool.example) to your PHP installation and service accounts. Validate the pool with your distribution's php-fpm config test. Make hello.php output a small page, for example the following.
+3. For CGI, use a private fcgiwrap service restricted to the intended scripts. Make the configured script executable. It must emit a Content-Type header, a blank line and a body using CRLF header endings.
+4. Check the configuration, start TinyC and test the exact configured URL. A successful --check validates the file paths but does not start PHP or CGI.
+
+~~~php
+<?php
+header('Content-Type: text/plain');
+echo 'Hello from PHP';
+~~~
+
+**Limits.** Up to 16 exact routes. GET and HEAD only. Query strings up to 2048 bytes. No request body, cookie forwarding, sessions, arbitrary request headers or uploads. Only successful HTML, plain text and JSON responses are accepted. TinyC discards backend cookies and rejects redirects and unsupported response types. Dynamic responses use no-store. The gateway timeout covers the socket exchange, from 100 to 10000 ms, default 2000. Output including headers is bounded by gateway-limit, from 1024 to 1048576 bytes, default 262144. Response headers are limited to 8192 bytes. These settings do not sandbox a worker.
+
+Run the protocol tests with python3 tests/gateway.py ./tinyc-full. For integration checks, append paths to php-cgi and fcgiwrap. The test uses temporary local sockets and cleans up its workers. Review [PHP-FPM pool settings](https://www.php.net/manual/en/install.fpm.configuration.php) and [fcgiwrap configuration](https://manpages.debian.org/bookworm/fcgiwrap/fcgiwrap.8.en.html) when setting up workers.
 
 ## Caching and downloads
 
@@ -270,18 +384,18 @@ wc -c tinyc-small
 
 ## Limits and security
 
-The default build and published Docker images serve plain HTTP. Native HTTPS is available in the optional Linux build. TinyC has no authentication, PHP, CGI or upload support. Keep it on a trusted network. Do not use it for credentials, sensitive data or untrusted tenants.
+The default build and published Docker images serve plain HTTP. Native HTTPS is available in the optional Linux build. Only the optional Linux full build supports explicit PHP or CGI routes. There is no built-in login or upload handling. Keep it on a trusted network. Do not use it for credentials, sensitive data or untrusted tenants.
 
 - Run as an unprivileged user. Use a trusted, read-only document tree. Keep credentials, backups, source and private files outside it. Every supported file in the tree can be public, including JSON and text files.
 - The startup scan skips dot-prefixed entries, symbolic links, hard-linked files and unsupported extensions. Use ASCII letters, digits, hyphens, underscores, periods and tildes for names. URL paths are exact and case-sensitive. There is no percent decoding.
 - The MIME type list is in `sites.h`. Up to 2,048 files, 16 directory levels, 8 MiB per file and 32 MiB of combined file content are supported. Other process memory is additional. Restart to reload edited files.
-- Request handling uses a sorted in-memory lookup. Only GET and HEAD are supported. Connections close after one response. Headers are capped at 8,191 bytes including the request line, with at most 64 fields and a three-second read budget.
+- Request handling uses a sorted in-memory lookup. Only GET and HEAD are supported. Connections close after one response by default. Headers are capped at 8,191 bytes including the request line, with at most 64 fields and a three-second read budget.
 - Content Security Policy permits same-origin assets and data images, blocks framing and form submission, and restricts inline scripts and styles. Use external scripts and stylesheets on the same origin.
 - Linux uses four workers. Windows processes one connection at a time. Timeouts limit stalled clients but do not provide denial-of-service protection.
 
 ## Testing
 
-Run `make test` on Linux or `python tests/smoke.py tinyc.exe` after building on Windows. The tests use Python 3 and its standard library to start a separate server on a temporary loopback port, validate routes and headers, and check concurrent status requests. On Windows also run `python tests/sites.py tinyc.exe` and `python tests/operations.py tinyc.exe` for site isolation, configuration, request limits and logging. Linux runs all three suites with `make test`.
+Run `make test` on Linux or `python tests/smoke.py tinyc.exe` after building on Windows. The tests use Python 3 and its standard library to start a separate server on a temporary loopback port, validate routes and headers, and check concurrent status requests. On Windows also run `python tests/sites.py tinyc.exe` and `python tests/operations.py tinyc.exe` for site isolation, configuration, request limits and logging. Linux runs the static suites with `make test`. Run `python tests/features.py tinyc.exe` on Windows for negotiation, rewrites and keep-alive.
 
 ## Optional Linux service
 
@@ -327,17 +441,17 @@ apply only to local Compose runs.
 ## Stable Docker release
 
 Download the Linux AMD64 archive, checksum and compose.stable.yaml from
-[GitHub Releases](https://github.com/PryceLabs/TinyC/releases). For v1.5.0:
+[GitHub Releases](https://github.com/PryceLabs/TinyC/releases). For v1.6.0:
 
 ```sh
-sha256sum -c tinyc-v1.5.0-linux-amd64.tar.gz.sha256
-docker load -i tinyc-v1.5.0-linux-amd64.tar.gz
+sha256sum -c tinyc-v1.6.0-linux-amd64.tar.gz.sha256
+docker load -i tinyc-v1.6.0-linux-amd64.tar.gz
 docker compose -f compose.stable.yaml up -d --wait
 ```
 
 Open http://127.0.0.1:8786/. Stop with
 `docker compose -f compose.stable.yaml down`. The archive provides both
-tinyc:stable and tinyc:1.5.0. Loading a newer stable archive updates
+tinyc:stable and tinyc:1.6.0. Loading a newer stable archive updates
 the stable tag. Nightlies run independently on port 8787.
 
 Maintainers publish by pushing a vMAJOR.MINOR.PATCH tag. GitHub Actions

@@ -1,0 +1,16 @@
+# Linux tinyc-full. Only use trusted scripts and private sockets.
+bind 127.0.0.1
+port 8081
+root /srv/tinyc/public
+allow 127.0.0.1/32
+log errors
+status off
+hide-server on
+rate 5
+burst 10
+keepalive 1
+gateway-timeout 1500
+gateway-limit 65536
+# Remove unused routes. Scripts must exist outside the public root.
+gateway /hello /run/tinyc-php/worker.sock /srv/tinyc/scripts/hello.php
+gateway /clock /run/tinyc-cgi/worker.sock /srv/tinyc/scripts/clock.cgi

@@ -1,0 +1,18 @@
+# Use tinyc-tls or tinyc-full. Set real paths before starting.
+bind 127.0.0.1
+port 8443
+root public
+tls-cert /etc/tinyc/fullchain.pem
+tls-key /etc/tinyc/privkey.pem
+tls-min 1.3
+handshake-ms 3000
+# Enable a short HSTS policy only after confirming HTTPS works.
+# hsts 300
+hide-server on
+status off
+log errors
+keepalive 8
+idle-ms 500
+rate 20
+burst 40
+precompressed on

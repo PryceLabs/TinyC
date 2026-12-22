@@ -30,7 +30,7 @@ static Site sites[MAX_SITES];
 static int site_count;
 static Asset assets[MAX_FILES];
 static size_t count_assets, cached;
-static int status_enabled;
+static int status_enabled, precompressed;
 
 static const char *mime(const char *name) {
     static const struct {
@@ -56,6 +56,8 @@ static const char *mime(const char *name) {
                  {".wasm", "application/wasm"},
                  {".webmanifest", "application/manifest+json"}};
     const char *dot = strrchr(name, '.');
+    if (precompressed && dot && (!strcmp(dot, ".br") || !strcmp(dot, ".gz")))
+        return "sidecar";
     if (dot)
         for (size_t i = 0; i < sizeof types / sizeof *types; i++)
             if (!ci_cmp(dot, types[i].ext))

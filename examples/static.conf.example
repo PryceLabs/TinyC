@@ -1,0 +1,14 @@
+# Run from the project root. Allow local connections only.
+bind 127.0.0.1
+port 8787
+root public
+allow 127.0.0.1/32
+hide-server on
+status off
+log errors
+keepalive 8
+idle-ms 500
+rate 30
+burst 60
+precompressed on
+rewrite /home /index.html

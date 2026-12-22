@@ -1,0 +1,27 @@
+[Unit]
+Description=TinyC static site with graceful reload
+After=network.target
+
+[Service]
+WorkingDirectory=/opt/tinyc
+DynamicUser=yes
+ExecStart=/usr/bin/python3 -I /opt/tinyc/tools/supervise.py /opt/tinyc/tinyc /etc/tinyc/site.conf
+ExecReload=/bin/kill -HUP $MAINPID
+KillMode=mixed
+TimeoutStopSec=40
+Restart=on-failure
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictAddressFamilies=AF_INET
+CapabilityBoundingSet=
+MemoryMax=128M
+TasksMax=16
+
+[Install]
+WantedBy=multi-user.target
