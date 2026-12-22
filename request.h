@@ -1,4 +1,4 @@
-/* Bounded, bodyless HTTP/1.x requests. */
+/* Bounded HTTP/1.x requests. Only explicit application routes accept bodies. */
 static int valid_host(const char *s) {
     if (!*s || strlen(s) > 253)
         return 0;
@@ -22,10 +22,13 @@ typedef struct {
     const char *validator, *range;
     int ignore_range, close, encoding_seen;
     char *encoding;
+#ifdef TINYC_GATEWAY
+    AppRequest app;
+#endif
 } Conditions;
 
 static int parse_headers(char *line, int http11, int *site, Conditions *cond) {
-    char *host = NULL;
+    char *request_host = NULL;
     int length_seen = 0;
     for (int fields = 0; *line != '\r'; fields++) {
         char *end = strstr(line, "\r\n");
@@ -48,17 +51,20 @@ static int parse_headers(char *line, int http11, int *site, Conditions *cond) {
         while (tail > value && (tail[-1] == ' ' || tail[-1] == '\t'))
             *--tail = 0;
         if (!ci_cmp(line, "Host")) {
-            if (host)
+            if (request_host)
                 return 0;
-            host = value;
-            char *port = strchr(host, ':');
-            if (port) {
-                *port++ = 0;
-                if (!*port || strlen(port) > 5 || port[strspn(port, "0123456789")] || !atoi(port) ||
-                    atoi(port) > 65535)
+            request_host = value;
+#ifdef TINYC_GATEWAY
+            cond->app.host_ok = app_origin && !ci_cmp(value, app_origin + 8);
+#endif
+            char *request_port = strchr(request_host, ':');
+            if (request_port) {
+                *request_port++ = 0;
+                if (!*request_port || strlen(request_port) > 5 || request_port[strspn(request_port, "0123456789")] || !atoi(request_port) ||
+                    atoi(request_port) > 65535)
                     return 0;
             }
-            if (!valid_host(host))
+            if (!valid_host(request_host))
                 return 0;
         } else if (!ci_cmp(line, "Connection")) {
             if (ci_cmp(value, "keep-alive"))
@@ -76,15 +82,37 @@ static int parse_headers(char *line, int http11, int *site, Conditions *cond) {
             cond->ignore_range = 1;
         } else if (!ci_cmp(line, "Transfer-Encoding") || !ci_cmp(line, "Expect"))
             return 0;
-        else if (!ci_cmp(line, "Content-Length") && (length_seen++ || strcmp(value, "0")))
-            return 0;
+        else if (!ci_cmp(line, "Content-Length")) {
+            if (length_seen++) return 0;
+#ifdef TINYC_GATEWAY
+            if (cond->app.post) {
+                if (!number(value, 2147483647u, &cond->app.length)) return 0;
+                cond->app.declared = 1;
+            } else
+#endif
+            if (strcmp(value, "0")) return 0;
+        }
+#ifdef TINYC_GATEWAY
+        else if (!ci_cmp(line, "Origin")) {
+            if (cond->app.origin) return 0;
+            cond->app.origin = value;
+        } else if (!ci_cmp(line, "Content-Type")) {
+            if (cond->app.type) return 0;
+            cond->app.type = value;
+        } else if (!ci_cmp(line, "Cookie")) {
+            if (cond->app.cookies) return 0;
+            cond->app.cookies = value;
+        } else if (!ci_cmp(line, "Content-Encoding")) {
+            if (cond->app.post) return 0;
+        }
+#endif
         line = end + 2;
     }
-    if (line[1] != '\n' || (!host && (http11 || sites[0].name)))
+    if (line[1] != '\n' || (!request_host && (http11 || sites[0].name)))
         return 0;
     *site = -1;
     for (int i = 0; i < site_count; i++) {
-        if (!sites[i].name || !ci_cmp(host, sites[i].name)) {
+        if (!sites[i].name || !ci_cmp(request_host, sites[i].name)) {
             *site = i;
             break;
         }
@@ -230,7 +258,7 @@ static void serve_asset(Socket client, int head, const Asset *a, const Condition
         error_page(client, 0, a->site, "416 Range Not Satisfiable",
                    "The requested bytes are outside this file.", fields);
     } else if (range) {
-        snprintf(fields + n, sizeof fields - n, "Content-Range: bytes %d-%d/%d\r\n",
+        snprintf(fields + n, sizeof fields - (size_t)n, "Content-Range: bytes %d-%d/%d\r\n",
                  first, last, a->size);
         respond(client, 0, "206 Partial Content", type, a->data + first,
                 last - first + 1, fields, 1);
@@ -238,7 +266,7 @@ static void serve_asset(Socket client, int head, const Asset *a, const Condition
         respond(client, head, "200 OK", type, a->data, a->size, fields, 1);
 }
 
-static void process_request(Socket client, unsigned ip, char *input, int head, int more) {
+static void process_request(Socket client, unsigned ip, char *input, int head, int more, size_t consumed, size_t buffered) {
     char *end = strstr(input, "\r\n");
     *end = 0;
     char *path = strchr(input, ' ');
@@ -265,6 +293,15 @@ static void process_request(Socket client, unsigned ip, char *input, int head, i
             goto bad;
     int site;
     Conditions cond = {0};
+    int post = 0;
+#ifdef TINYC_GATEWAY
+    post = cond.app.post = !strcmp(input, "POST");
+    cond.app.buffer = (unsigned char *)input + consumed;
+    cond.app.buffered = buffered;
+#else
+    (void)consumed;
+    (void)buffered;
+#endif
     if (!parse_headers(end + 2, !strcmp(version, "HTTP/1.1"), &site, &cond))
         goto bad;
     if (!permitted(ip)) {
@@ -281,17 +318,17 @@ static void process_request(Socket client, unsigned ip, char *input, int head, i
                    "This server does not serve that hostname.", "");
         return;
     }
-    if (!head && strcmp(input, "GET")) {
+    if (!post && !head && strcmp(input, "GET")) {
         error_page(client, 0, site, "405 Method Not Allowed",
                    "This resource accepts GET and HEAD requests.", "");
         return;
     }
-    reuse = more && !cond.close && !strcmp(version, "HTTP/1.1");
+    reuse = !post && more && !cond.close && !strcmp(version, "HTTP/1.1");
     unsigned long long count = ++requests;
     char *query = strchr(path, '?');
     if (query)
         *query++ = 0;
-    if (status_enabled && !strcmp(path, "/api/status")) {
+    if (!post && status_enabled && !strcmp(path, "/api/status")) {
         char json[160];
         int n = snprintf(json, sizeof json,
                          "{\"server\":\"TinyC/" TINYC_VERSION "\",\"requests\":%llu,\"uptime\":%.0f}", count,
@@ -315,9 +352,13 @@ static void process_request(Socket client, unsigned ip, char *input, int head, i
             break;
         }
 #ifdef TINYC_GATEWAY
-    if (gateway_request(client, head, path, query))
+    if (gateway_request(client, head, path, query, &cond.app))
         return;
 #endif
+    if (post) {
+        error_page(client, 0, site, "405 Method Not Allowed", "POST is disabled here.", "");
+        return;
+    }
     char index[PATH_CAP];
     if (path[strlen(path) - 1] == '/') {
         if (snprintf(index, sizeof index, "%sindex.html", path) >= (int)sizeof index) {
@@ -362,9 +403,11 @@ static void serve(Socket client, unsigned ip) {
     char input[8192] = {0};
     size_t used = 0;
     for (unsigned request = 0; request < keepalive; request++) {
+        if (used && !strstr(input, "\r\n\r\n") && memchr(input, 0, used)) return;
         unsigned long long begin = clock_ms();
         unsigned long long start = begin;
-        response_code = reuse = 0;
+        response_code = 0;
+        reuse = app_response = 0;
         char *end;
         while (!(end = strstr(input, "\r\n\r\n"))) {
             if (used == sizeof input - 1) {
@@ -382,22 +425,37 @@ static void serve(Socket client, unsigned ip) {
             {
                 if (!remaining(client, SO_RCVTIMEO, deadline))
                     return;
-                n = (int)recv(client, input + used, (int)(sizeof input - 1 - used), 0);
+#ifdef _WIN32
+                n = recv(client, input + used, (int)(sizeof input - 1 - used), 0);
+#else
+                n = (int)recv(client, input + used, sizeof input - 1 - used, 0);
+#endif
             }
             if (n <= 0)
                 return;
-            if (memchr(input + used, 0, (size_t)n)) {
+            used += (size_t)n;
+            input[used] = 0;
+            if (!strstr(input, "\r\n\r\n") && memchr(input, 0, used)) {
                 error_page(client, !strncmp(input, "HEAD ", 5), -1, "400 Bad Request",
                            "Invalid request.", "");
                 return;
             }
-            used += (size_t)n;
-            input[used] = 0;
         }
         size_t consumed = (size_t)(end - input) + 4;
-        char next = input[consumed];
-        input[consumed] = 0;
-        process_request(client, ip, input, !strncmp(input, "HEAD ", 5), request + 1 < keepalive);
+#ifdef TINYC_GATEWAY
+        int submitting = session && !strncmp(input, "POST ", 5);
+#endif
+        process_request(client, ip, input, !strncmp(input, "HEAD ", 5), request + 1 < keepalive, consumed, used - consumed);
+#ifdef TINYC_GATEWAY
+        /* Give a rejected submission time to receive the error before TCP close.
+         * Discard at most 256 KiB for 100 ms, without forwarding or reusing it. */
+        if (submitting && response_code >= 400) {
+            unsigned long long drain_start = clock_ms() - 2900;
+            for (unsigned i = 0; i < 32; i++)
+                if (tls_io(client, drain_start, input, NULL, sizeof input) <= 0)
+                    break;
+        }
+#endif
         if (log_level == 2 || (log_level == 1 && (!response_code || response_code >= 400)))
             fprintf(stderr, "time=%lld status=%u duration_ms=%llu\n", (long long)time(NULL),
                     response_code, clock_ms() - begin);
@@ -407,7 +465,6 @@ static void serve(Socket client, unsigned ip) {
 #endif
         if (!reuse)
             return;
-        input[consumed] = next;
         used -= consumed;
         memmove(input, input + consumed, used);
         input[used] = 0;

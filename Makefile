@@ -5,7 +5,7 @@ tinyc: server.c sites.h request.h config.h limits.h
 	$(CC) $(CFLAGS) -pthread $< -o $@
 tinyc-tls: server.c sites.h request.h config.h limits.h tls.h
 	$(CC) $(CFLAGS) -DTINYC_TLS -pthread $< -o $@ -lssl -lcrypto
-tinyc-full: server.c sites.h request.h config.h limits.h tls.h gateway.h
+tinyc-full: server.c sites.h request.h config.h limits.h tls.h gateway.h application.h
 	$(CC) $(CFLAGS) -DTINYC_TLS -DTINYC_GATEWAY -pthread $< -o $@ -lssl -lcrypto
 test-tls: tinyc-tls
 	python3 tests/tls.py ./tinyc-tls

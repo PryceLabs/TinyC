@@ -1,6 +1,6 @@
 #define _XOPEN_SOURCE 700
 #define _POSIX_C_SOURCE 200809L
-#define TINYC_VERSION "1.6.0"
+#define TINYC_VERSION "1.7.0"
 #define _CRT_SECURE_NO_WARNINGS
 #include <stdio.h>
 #include <stdlib.h>
@@ -42,7 +42,7 @@ static unsigned long long clock_ms(void) {
 #else
     struct timespec ts;
     clock_gettime(CLOCK_MONOTONIC, &ts);
-    return (unsigned long long)ts.tv_sec * 1000 + ts.tv_nsec / 1000000;
+    return (unsigned long long)ts.tv_sec * 1000 + (unsigned long long)ts.tv_nsec / 1000000;
 #endif
 }
 
@@ -75,7 +75,11 @@ static int write_all(Socket client, const char *data, int size) {
         {
             if (!remaining(client, SO_SNDTIMEO, start))
                 return 0;
-            n = (int)send(client, data, size, 0);
+#ifdef _WIN32
+            n = send(client, data, size, 0);
+#else
+            n = (int)send(client, data, (size_t)size, 0);
+#endif
         }
         if (n <= 0)
             return 0;
@@ -87,7 +91,7 @@ static int write_all(Socket client, const char *data, int size) {
 
 static int allowed(unsigned ip);
 static _Thread_local unsigned response_code;
-static _Thread_local int reuse;
+static _Thread_local int reuse, app_response;
 static int hide_server;
 static void error_page(Socket, int, int, const char *, const char *, const char *);
 static void respond(Socket client, int head, const char *status, const char *type, const char *body,
@@ -103,11 +107,12 @@ static void respond(Socket client, int head, const char *status, const char *typ
                      "HTTP/1.1 %s\r\n%s%sContent-Type: %s\r\n"
                      "Content-Length: %d\r\nConnection: %s\r\n%sCache-Control: %s\r\n"
                      "Content-Security-Policy: default-src 'self'; img-src 'self' data:; "
-                     "frame-ancestors 'none'; base-uri 'none'; form-action 'none'\r\n"
+                     "frame-ancestors 'none'; base-uri 'none'; form-action '%s'\r\n"
                      "Referrer-Policy: no-referrer\r\n"
-                     "Allow: GET, HEAD\r\nX-Content-Type-Options: nosniff\r\n\r\n",
+                     "Allow: GET, HEAD%s\r\nX-Content-Type-Options: nosniff\r\n\r\n",
                      status, transport, hide_server ? "" : "Server: TinyC\r\n", type, length,
-                     reuse ? "keep-alive" : "close", extra, cacheable ? "private, no-cache" : "no-store");
+                     reuse ? "keep-alive" : "close", extra, cacheable ? "private, no-cache" : "no-store",
+                     app_response ? "self" : "none", app_response ? ", POST" : "");
     if (n <= 0 || (size_t)n >= sizeof header) {
         if (response_code != 500)
             error_page(client, head, -1, "500 Internal Server Error",

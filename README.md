@@ -4,7 +4,7 @@ A standalone HTTP server written in C. One executable listens on an IPv4 socket,
 
 ## Quick start with Docker
 
-Choose **stable** for a released build, **nightly** for the latest tested main build, or **1.6.0** to pin this release. Images target Linux AMD64. Docker Desktop users should select Linux containers.
+Choose **stable** for a released build, **nightly** for the latest tested main build, or **1.7.0** to pin this release. Images target Linux AMD64. Docker Desktop users should select Linux containers.
 
 ~~~sh
 docker pull ghcr.io/prycelabs/tinyc:stable
@@ -103,7 +103,7 @@ Copy `tinyc.conf.example` to `tinyc.conf`, edit the copy, then validate it befor
 ./tinyc --config tinyc.conf
 ~~~
 
-Use either a configuration file or command-line settings. Only `--check` can accompany `--config`. Restart after changes. The plain-text file is limited to 32 KiB. Use one directive per line. Blank lines and lines starting with `#` are ignored. Relative paths start at the working directory. Directory paths may include spaces, without quotes. Specify one `root` or one or more `site` lines. Repeat site, allow, deny, rewrite and gateway as documented. Other directives may appear once.
+Use either a configuration file or command-line settings. Only `--check` can accompany `--config`. Restart after changes. The plain-text file is limited to 32 KiB. Use one directive per line. Blank lines and lines starting with `#` are ignored. Relative paths start at the working directory. Directory paths may include spaces, without quotes. Specify one `root` or one or more `site` lines. Repeat site, allow, deny, rewrite, application and gateway as documented. Other directives may appear once.
 
 ~~~text
 bind 127.0.0.1
@@ -205,6 +205,10 @@ TinyC includes plain HTML error pages that work without JavaScript, stylesheets 
 | 504 | Gateway exceeded its deadline |
 | 404 | No file at this address |
 | 405 | Method other than GET or HEAD |
+| 408 | Incomplete form body |
+| 411 | Missing form length |
+| 413 | Form exceeds configured limit |
+| 415 | Unsupported form encoding |
 | 414 | Directory index path or redirect target too long |
 | 416 | Unsatisfiable file range |
 | 421 | Unknown virtual host |
@@ -270,7 +274,7 @@ Enable HSTS only on working native HTTPS listeners after verifying the certifica
 
 ## PHP and CGI
 
-The optional full build is a limited FastCGI client for trusted read-only pages. TinyC does not launch interpreters. It sends requests to existing workers over private Unix sockets. Routes are disabled until explicitly configured. Do not expose FPM or fcgiwrap directly to the network.
+The full build supports read-only gateway routes and separate opt-in application routes. This section describes read-only routes. TinyC does not launch interpreters. It sends requests to existing workers over private Unix sockets. Routes are disabled until explicitly configured. Do not expose FPM or fcgiwrap directly to the network.
 
 ~~~sh
 make tinyc-full
@@ -299,9 +303,37 @@ header('Content-Type: text/plain');
 echo 'Hello from PHP';
 ~~~
 
-**Limits.** Up to 16 exact routes. GET and HEAD only. Query strings up to 2048 bytes. No request body, cookie forwarding, sessions, arbitrary request headers or uploads. Only successful HTML, plain text and JSON responses are accepted. TinyC discards backend cookies and rejects redirects and unsupported response types. Dynamic responses use no-store. The gateway timeout covers the socket exchange, from 100 to 10000 ms, default 2000. Output including headers is bounded by gateway-limit, from 1024 to 1048576 bytes, default 262144. Response headers are limited to 8192 bytes. These settings do not sandbox a worker.
+**Read-only gateway limits.** Up to 16 exact routes shared with application routes. GET and HEAD only. Query strings up to 2048 bytes. No request body, cookie forwarding, sessions, arbitrary request headers or uploads. Only successful HTML, plain text and JSON responses are accepted. TinyC discards backend cookies and rejects redirects and unsupported response types. Dynamic responses use no-store. The gateway timeout covers the socket exchange, from 100 to 10000 ms, default 2000. Output including headers is bounded by gateway-limit, from 1024 to 1048576 bytes, default 262144. Response headers are limited to 8192 bytes. These settings do not sandbox a worker.
 
 Run the protocol tests with python3 tests/gateway.py ./tinyc-full. For integration checks, append paths to php-cgi and fcgiwrap. The test uses temporary local sockets and cleans up its workers. Review [PHP-FPM pool settings](https://www.php.net/manual/en/install.fpm.configuration.php) and [fcgiwrap configuration](https://manpages.debian.org/bookworm/fcgiwrap/fcgiwrap.8.en.html) when setting up workers.
+
+## Forms, uploads and login sessions
+
+Build with make tinyc-full on Linux. The default static binary and Docker images have no script execution or POST routes. An existing gateway directive stays read-only. Use a dedicated HTTPS hostname and one trusted application per instance.
+
+~~~text
+app-origin https://account.example.org:8443
+application /account /run/tinyc-account/worker.sock /srv/tinyc/scripts/account.php
+body-limit 196608
+~~~
+
+Start with the [application configuration](https://github.com/PryceLabs/TinyC/blob/main/examples/application.conf.example), [PHP-FPM pool](https://github.com/PryceLabs/TinyC/blob/main/examples/account.pool.example) and [single-account PHP example](https://github.com/PryceLabs/TinyC/blob/main/examples/private/account.php). They are templates. No account or default password is installed.
+
+1. Create a private worker account and separate service account. Keep scripts administrator-owned and outside the public directory. Give the worker private sessions and uploads directories with mode 0700. Configure quotas and cleanup. Set up the Unix socket directory and permissions for the selected service accounts.
+2. Provide a password hash from PHP password_hash through TINYC_PASSWORD_HASH in the FPM service environment. Keep the password and hash out of the public tree, logs, shell history and Git. Without this value the example denies login. Configure per-account login throttling before any public use.
+3. Supply the certificate chain and key to TinyC, adapt the bind address and set the exact browser origin without a trailing slash. Omit the default port for HTTPS. Native TLS is mandatory. Forwarded headers do not substitute for TLS or the browser Origin.
+4. Validate the private pool using the distribution's FPM configuration check. Validate TinyC with ./tinyc-full --config account.conf --check. Start the worker and TinyC separately. Test on a private listener before routing visitors to it.
+
+### Request and session rules
+
+- Forms use application/x-www-form-urlencoded or multipart/form-data with an unquoted boundary. A matching Origin and single Content-Length are required. No chunked POST, Expect, request compression or POST connection reuse. Use a CSRF token inside each authenticated form.
+- body-limit covers the entire form including multipart overhead. Default 1048576 bytes, range 1 to 4194304. Each worker buffers at most one body before sending it to FastCGI. Four concurrent submissions at the default cap can use 4 MiB for request bodies alone. Align backend limits with TinyC.
+- The example checks UTF-8 text up to 128 KiB, reports the byte count and discards the file. It never uses the client filename for storage. TinyC transports binary multipart content, and applications decide which formats to accept and retain.
+- Only __Host-TinyC passes to the worker. TinyC rebuilds that cookie with Secure, HttpOnly, SameSite=Strict and Path=/. No Domain, persistent lifetime, general cookie passthrough or bearer forwarding. Use an opaque ID of 22 to 128 letters, digits, commas, hyphens or underscores. An empty or deleted ID clears the cookie.
+- The sample uses PHP strict sessions, password_verify, session rotation and CSRF tokens. It signs out after 15 minutes idle or eight hours total. Authenticated pages use no-store. All application routes on this listener share the same session boundary.
+- Application responses may use 200, 400, 403, 422 or 303 with a local path. No external redirects. Applications must implement authorization, session storage and cleanup. CGI scripts receive the same bounded CONTENT_LENGTH, CONTENT_TYPE, QUERY_STRING and filtered HTTP_COOKIE via FastCGI.
+
+Read the [first-party security review](https://github.com/PryceLabs/TinyC/blob/main/SECURITY-REVIEW.md) for tests, known limits and deployment responsibilities.
 
 ## Caching and downloads
 
@@ -384,13 +416,13 @@ wc -c tinyc-small
 
 ## Limits and security
 
-The default build and published Docker images serve plain HTTP. Native HTTPS is available in the optional Linux build. Only the optional Linux full build supports explicit PHP or CGI routes. There is no built-in login or upload handling. Keep it on a trusted network. Do not use it for credentials, sensitive data or untrusted tenants.
+The default build and published Docker images serve plain HTTP. Native HTTPS is available in the optional Linux build. Only the optional Linux full build supports explicit PHP or CGI routes. The application handles authentication and uploaded file contents. Keep it on a trusted network. Do not use it for credentials, sensitive data or untrusted tenants.
 
 - Run as an unprivileged user. Use a trusted, read-only document tree. Keep credentials, backups, source and private files outside it. Every supported file in the tree can be public, including JSON and text files.
 - The startup scan skips dot-prefixed entries, symbolic links, hard-linked files and unsupported extensions. Use ASCII letters, digits, hyphens, underscores, periods and tildes for names. URL paths are exact and case-sensitive. There is no percent decoding.
 - The MIME type list is in `sites.h`. Up to 2,048 files, 16 directory levels, 8 MiB per file and 32 MiB of combined file content are supported. Other process memory is additional. Restart to reload edited files.
-- Request handling uses a sorted in-memory lookup. Only GET and HEAD are supported. Connections close after one response by default. Headers are capped at 8,191 bytes including the request line, with at most 64 fields and a three-second read budget.
-- Content Security Policy permits same-origin assets and data images, blocks framing and form submission, and restricts inline scripts and styles. Use external scripts and stylesheets on the same origin.
+- Request handling uses a sorted in-memory lookup. Static paths and read-only gateways support GET and HEAD. Explicit application routes also support POST. Connections close after one response by default. Headers are capped at 8,191 bytes including the request line, with at most 64 fields and a three-second read budget.
+- Content Security Policy permits same-origin assets and data images, blocks framing, restricts forms to the same origin on application responses and blocks forms elsewhere, and restricts inline scripts and styles. Use external scripts and stylesheets on the same origin.
 - Linux uses four workers. Windows processes one connection at a time. Timeouts limit stalled clients but do not provide denial-of-service protection.
 
 ## Testing
@@ -441,17 +473,17 @@ apply only to local Compose runs.
 ## Stable Docker release
 
 Download the Linux AMD64 archive, checksum and compose.stable.yaml from
-[GitHub Releases](https://github.com/PryceLabs/TinyC/releases). For v1.6.0:
+[GitHub Releases](https://github.com/PryceLabs/TinyC/releases). For v1.7.0:
 
 ```sh
-sha256sum -c tinyc-v1.6.0-linux-amd64.tar.gz.sha256
-docker load -i tinyc-v1.6.0-linux-amd64.tar.gz
+sha256sum -c tinyc-v1.7.0-linux-amd64.tar.gz.sha256
+docker load -i tinyc-v1.7.0-linux-amd64.tar.gz
 docker compose -f compose.stable.yaml up -d --wait
 ```
 
 Open http://127.0.0.1:8786/. Stop with
 `docker compose -f compose.stable.yaml down`. The archive provides both
-tinyc:stable and tinyc:1.6.0. Loading a newer stable archive updates
+tinyc:stable and tinyc:1.7.0. Loading a newer stable archive updates
 the stable tag. Nightlies run independently on port 8787.
 
 Maintainers publish by pushing a vMAJOR.MINOR.PATCH tag. GitHub Actions

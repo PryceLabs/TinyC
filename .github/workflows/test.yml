@@ -15,6 +15,15 @@ jobs:
       - run: make test
       - run: make test-tls tinyc-full
       - run: python3 tests/gateway.py ./tinyc-full
+      - name: Test isolated FastCGI applications with memory checks
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends php-cli php-cgi fcgiwrap
+          cc -std=c11 -O1 -g -Wall -Wextra -Wformat=2 -Wshadow -Wconversion -Werror \
+            -fsanitize=address,undefined -fno-omit-frame-pointer -DTINYC_TLS -DTINYC_GATEWAY \
+            -pthread server.c -o "$RUNNER_TEMP/tinyc-check" -lssl -lcrypto
+          export UBSAN_OPTIONS=halt_on_error=1
+          python3 tests/application.py "$RUNNER_TEMP/tinyc-check" "$(command -v php-cgi)" /usr/sbin/fcgiwrap
   windows:
     runs-on: windows-latest
     steps:

@@ -75,7 +75,7 @@ static int option(const char *key, const char *value, const char *directory) {
     static const char *keys[] = {"bind", "port", "root", "rate", "burst", "log", "status", "site",
                                  "maintenance", "keepalive", "idle-ms", "precompressed", "hide-server",
 #ifdef TINYC_GATEWAY
-                                 "gateway-timeout", "gateway-limit",
+                                 "gateway-timeout", "gateway-limit", "app-origin", "body-limit",
 #endif
 #ifdef TINYC_TLS
                                  "tls-cert", "tls-key", "tls-min", "hsts", "handshake-ms",
@@ -133,6 +133,10 @@ static int option(const char *key, const char *value, const char *directory) {
         return 1;
     }
 #ifdef TINYC_GATEWAY
+    if (!strcmp(key, "app-origin"))
+        return set_origin(value);
+    if (!strcmp(key, "body-limit"))
+        return number(value, 4194304, &body_limit) && body_limit;
     if (!strcmp(key, "gateway-timeout"))
         return number(value, 10000, &gateway_timeout) && gateway_timeout >= 100;
     if (!strcmp(key, "gateway-limit"))
@@ -210,8 +214,8 @@ static int read_config(const char *path) {
         if (*line && *line != '#') {
             char *value = split_word(line);
 #ifdef TINYC_GATEWAY
-            if (!strcmp(line, "gateway")) {
-                if (!add_gateway(value))
+            if (!strcmp(line, "gateway") || !strcmp(line, "application")) {
+                if (!add_gateway(value, !strcmp(line, "application")))
                     return 0;
                 line = next;
                 continue;
@@ -255,6 +259,10 @@ static int configure(int argc, char **argv) {
     if (config && !read_config(config))
         return 0;
 #ifdef TINYC_GATEWAY
+    if (app_count && (!app_origin || !cert_path || !key_path)) {
+        fprintf(stderr, "Application routes require app-origin and native TLS\n");
+        return 0;
+    }
     if (gateway_count && (site_count || !root || !validate_gateways(root))) {
         fprintf(stderr, "Gateway routes require one root and separate trusted script files\n");
         return 0;

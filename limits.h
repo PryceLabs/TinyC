@@ -12,18 +12,18 @@ static pthread_mutex_t bucket_lock = PTHREAD_MUTEX_INITIALIZER;
 static int take_token(unsigned ip) {
     unsigned long long now = clock_ms(), cap = (unsigned long long)burst * 1000;
     unsigned start = (ip * 2654435761u) >> 22;
-    Bucket *reuse = NULL;
+    Bucket *available_bucket = NULL;
     for (unsigned i = 0; i < 1024; i++) {
         Bucket *b = &buckets[(start + i) & 1023];
         if (!b->used) {
-            if (!reuse)
-                reuse = b;
+            if (!available_bucket)
+                available_bucket = b;
             break;
         }
         unsigned long long elapsed = now - b->last;
         if (b->ip != ip) {
-            if (!reuse && elapsed >= (cap + rate - 1) / rate)
-                reuse = b;
+            if (!available_bucket && elapsed >= (cap + rate - 1) / rate)
+                available_bucket = b;
             continue;
         }
         b->last = now;
@@ -39,9 +39,9 @@ static int take_token(unsigned ip) {
         b->credit -= 1000;
         return 1;
     }
-    if (!reuse)
+    if (!available_bucket)
         return 0;
-    *reuse = (Bucket){now, cap - 1000, ip, 1};
+    *available_bucket = (Bucket){now, cap - 1000, ip, 1};
     return 1;
 }
 static int allowed(unsigned ip) {

@@ -1,0 +1,31 @@
+;; Private PHP-FPM pool. Use dedicated unprivileged service accounts.
+;; Set TINYC_PASSWORD_HASH in the FPM service environment, never the web root.
+[tinyc-account]
+user = tinyc-account
+group = tinyc-account
+listen = /run/tinyc-account/worker.sock
+listen.owner = tinyc
+listen.group = tinyc
+listen.mode = 0600
+pm = ondemand
+pm.max_children = 3
+pm.process_idle_timeout = 10s
+clear_env = yes
+env[TINYC_PASSWORD_HASH] = $TINYC_PASSWORD_HASH
+security.limit_extensions = .php
+request_terminate_timeout = 2s
+php_admin_flag[display_errors] = off
+php_admin_flag[log_errors] = on
+php_admin_flag[allow_url_include] = off
+php_admin_flag[allow_url_fopen] = off
+php_admin_flag[file_uploads] = on
+php_admin_value[max_file_uploads] = 1
+php_admin_value[max_input_vars] = 16
+php_admin_value[upload_max_filesize] = 128K
+php_admin_value[post_max_size] = 192K
+php_admin_value[memory_limit] = 32M
+php_admin_value[upload_tmp_dir] = /var/lib/tinyc-account/uploads
+php_admin_value[session.save_path] = /var/lib/tinyc-account/sessions
+php_admin_value[session.gc_maxlifetime] = 900
+php_admin_value[open_basedir] = /srv/tinyc/scripts:/var/lib/tinyc-account
+php_admin_value[cgi.fix_pathinfo] = 0
