@@ -22,6 +22,7 @@ jobs:
       - run: python tests/sites.py tinyc.exe
       - run: python tests/operations.py tinyc.exe
   nightly:
+    if: "!startsWith(github.ref, 'refs/tags/v')"
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -51,3 +52,38 @@ jobs:
           name: tinyc-nightly-linux-amd64
           path: tinyc-nightly.tar.gz
           retention-days: 7
+  stable:
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+    needs: [linux, windows]
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Build and verify stable image
+        run: |
+          [[ "$GITHUB_REF_NAME" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          version=${GITHUB_REF_NAME#v}
+          docker build --pull --label org.opencontainers.image.version="$version" --label org.opencontainers.image.revision="$GITHUB_SHA" -t tinyc:stable -t "tinyc:$version" .
+          file="tinyc-$GITHUB_REF_NAME-linux-amd64.tar.gz"
+          docker save tinyc:stable "tinyc:$version" | gzip > "$file"
+          sha256sum "$file" > "$file.sha256"
+          docker image rm tinyc:stable "tinyc:$version"
+          docker load -i "$file"
+          docker compose -f compose.stable.yaml up --wait --wait-timeout 60
+          curl -fsS http://127.0.0.1:8786/api/status | grep -F TinyC
+          for file in index.html style.css app.js; do
+            curl -fsS "http://127.0.0.1:8786/$file" | cmp - "public/$file"
+          done
+      - if: always()
+        run: docker compose -f compose.stable.yaml down
+      - name: Publish stable Docker archive and checksum
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "$GITHUB_REF_NAME" --verify-tag --title "TinyC $GITHUB_REF_NAME" \
+            --notes "Stable Linux AMD64 Docker image. Load the tar.gz with docker load -i, then run docker compose -f compose.stable.yaml up -d --wait. Open http://127.0.0.1:8786/." \
+            tinyc-*.tar.gz tinyc-*.tar.gz.sha256 compose.stable.yaml

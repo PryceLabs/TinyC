@@ -1,0 +1,13 @@
+name: tinyc-stable
+services:
+  tinyc:
+    pull_policy: never
+    image: tinyc:stable
+    ports:
+      - "127.0.0.1:8786:8080"
+    read_only: true
+    cap_drop: [ALL]
+    security_opt:
+      - no-new-privileges:true
+    pids_limit: 32
+    mem_limit: 64m

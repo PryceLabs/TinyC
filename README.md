@@ -144,3 +144,23 @@ For an optional public preview, connect this repository as a Render
 Blueprint using render.yaml. Render builds main after checks pass and
 supplies PORT. The public demo exposes the same counters. Compose limits
 apply only to local Compose runs.
+
+## Stable Docker release
+
+Download the Linux AMD64 archive, checksum and compose.stable.yaml from
+[GitHub Releases](https://github.com/PryceLabs/TinyC/releases). For v1.3.0:
+
+```sh
+sha256sum -c tinyc-v1.3.0-linux-amd64.tar.gz.sha256
+docker load -i tinyc-v1.3.0-linux-amd64.tar.gz
+docker compose -f compose.stable.yaml up -d --wait
+```
+
+Open http://127.0.0.1:8786/. Stop with
+`docker compose -f compose.stable.yaml down`. The archive provides both
+tinyc:stable and tinyc:1.3.0. Loading a newer stable archive updates
+the stable tag. Nightlies run independently on port 8787.
+
+Maintainers publish by pushing a vMAJOR.MINOR.PATCH tag. GitHub Actions
+runs Linux and Windows tests and checks the reloaded Docker archive
+before creating the release.
