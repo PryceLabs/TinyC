@@ -1,5 +1,5 @@
 #define _POSIX_C_SOURCE 200809L
-#define TINYC_VERSION "1.3.1"
+#define TINYC_VERSION "1.4.0"
 #define _CRT_SECURE_NO_WARNINGS
 #include <stdio.h>
 #include <stdlib.h>
@@ -73,22 +73,28 @@ static int write_all(Socket client, const char *data, int size) {
 
 static int allowed(unsigned ip);
 static _Thread_local unsigned response_code;
-static void reply(Socket client, int head, const char *status, const char *type, const char *body,
-                  int length) {
+static void respond(Socket client, int head, const char *status, const char *type, const char *body,
+                    int length, const char *extra, int cacheable) {
     response_code = (unsigned)atoi(status);
-    char header[1024];
+    char header[2048];
     int n = snprintf(header, sizeof header,
                      "HTTP/1.1 %s\r\nServer: TinyC\r\nContent-Type: %s\r\n"
-                     "Content-Length: %d\r\nConnection: close\r\n%sCache-Control: no-store\r\n"
+                     "Content-Length: %d\r\nConnection: close\r\n%sCache-Control: %s\r\n"
                      "Content-Security-Policy: default-src 'self'; img-src 'self' data:; "
                      "frame-ancestors 'none'; base-uri 'none'; form-action 'none'\r\n"
                      "Referrer-Policy: no-referrer\r\n"
                      "Allow: GET, HEAD\r\nX-Content-Type-Options: nosniff\r\n\r\n",
-                     status, type, length, response_code == 429 ? "Retry-After: 1\r\n" : "");
+                     status, type, length, extra, cacheable ? "private, no-cache" : "no-store");
     if (n <= 0 || (size_t)n >= sizeof header)
         return;
-    if (write_all(client, header, n) && !head)
+    if (write_all(client, header, n) && !head && response_code != 304)
         write_all(client, body, length);
+}
+
+static void reply(Socket client, int head, const char *status, const char *type, const char *body,
+                  int length) {
+    respond(client, head, status, type, body, length,
+            !strncmp(status, "429", 3) ? "Retry-After: 1\r\n" : "", 0);
 }
 
 static int valid_host(const char *s);

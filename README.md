@@ -4,7 +4,7 @@ A standalone HTTP server written in C. One executable listens on an IPv4 socket,
 
 ## Quick start with Docker
 
-Choose **stable** for a released build, **nightly** for the latest tested main build, or **1.3.1** to pin this release. Images target Linux AMD64. Docker Desktop users should select Linux containers.
+Choose **stable** for a released build, **nightly** for the latest tested main build, or **1.4.0** to pin this release. Images target Linux AMD64. Docker Desktop users should select Linux containers.
 
 ~~~sh
 docker pull ghcr.io/prycelabs/tinyc:stable
@@ -68,7 +68,7 @@ Run `./tinyc` from the repository root for the [built-in demo](http://127.0.0.1:
 ./tinyc --root ./my-site --port 8080
 ~~~
 
-For example, `my-site/docs/index.html` is available at `http://127.0.0.1:8080/docs/`. Include the trailing slash for directory indexes. A root-level `404.html` provides a custom error page. TinyC never generates a directory listing.
+For example, `my-site/docs/index.html` is available at `http://127.0.0.1:8080/docs/`. A request for /docs redirects to /docs/ when that site contains docs/index.html. TinyC preserves the query string and never lists the directory. A root-level `404.html` provides a custom error page. TinyC never generates a directory listing.
 
 ### Virtual hosts
 
@@ -126,6 +126,76 @@ The process shares 1,024 IPv4 client slots across all sites. Fully replenished s
 ### Logging
 
 Use `log off` (default), `log errors` or `log all`, or the equivalent `--log` option. Request logs go to standard error. Each line contains Unix time, the selected response status and elapsed milliseconds. A zero status means no response was selected. These records do not confirm delivery. Request URLs, headers, cookies and client IP addresses are omitted. Startup errors are still reported when logging is off.
+
+## Caching and downloads
+
+TinyC 1.4 reads each file once during startup and computes a weak ETag from its contents and size. A browser may keep a private copy but must check with the server before reuse. An unchanged file can return **304 Not Modified** with no body. A changed file returns **200** with the new contents after restart. Status responses, redirects and errors use no-store. Treat ETags as cache hints only. Use release checksums for file integrity.
+
+Try these examples against a local demo in a POSIX shell. The first command reads the validator from the response.
+
+~~~sh
+url=http://127.0.0.1:8787/
+tag=$(curl -fsSI "$url" | sed -n 's/^ETag: //p' | tr -d '\r')
+curl -i -H "If-None-Match: $tag" "$url"
+curl -i --range 0-31 "$url"
+curl -i --range -16 "$url"
+~~~
+
+| Request | Result |
+| --- | --- |
+| GET with bytes=0-31 | 206 and the first 32 bytes, or fewer for a shorter file |
+| GET with bytes=100- | 206 from byte 100 to the end if available |
+| GET with bytes=-16 | 206 with up to 16 final bytes |
+| Start at or beyond the end | 416 and the full length in Content-Range |
+| HEAD with Range | Full response headers without a body |
+| Multiple ranges, malformed syntax or If-Range | Full response when otherwise successful |
+
+Ranges use zero-based, inclusive offsets. TinyC serves one range from memory per GET. Use versioned filenames when resuming downloads so a replacement file cannot be mixed with a previous version. If-Range requires stronger validation than TinyC provides.
+
+## Small site example
+
+A site can contain index.html, docs/index.html, style.css and 404.html. Keep the configuration outside that directory. Save this as site.conf alongside the site folder.
+
+~~~text
+bind 127.0.0.1
+port 8081
+root ./site
+log errors
+status off
+~~~
+
+~~~sh
+./tinyc --config site.conf --check
+./tinyc --config site.conf
+~~~
+
+In a second terminal, check the redirect, the index and the custom error page.
+
+~~~sh
+curl -I 'http://127.0.0.1:8081/docs?topic=install'
+curl -I http://127.0.0.1:8081/docs/
+curl -i http://127.0.0.1:8081/missing
+~~~
+
+Expect 308 with Location /docs/?topic=install, 200 for the index and 404 for the missing path. Redirects apply only to indexed directories on the selected host. Very long redirect targets may return 414. Use root-relative links in 404.html so its assets work at any depth.
+
+## Keeping deployments small
+
+The file cache is shared across Linux workers. Size your process for all configured sites together. Leave room for the file index, worker stacks and the runtime in addition to cached bytes. Use --check to review the file count and bytes before restarting. Monitor actual memory with the following Linux commands when using the supplied service.
+
+~~~sh
+systemctl show tinyc -p MemoryCurrent -p MemoryMax -p TasksCurrent
+journalctl -u tinyc -n 20
+~~~
+
+For smaller binaries on Linux, build with size optimization and strip symbols. Keep a separate unstripped copy for debugging.
+
+~~~sh
+cc -std=c11 -Os -fstack-protector-strong -D_FORTIFY_SOURCE=3 -pthread server.c -o tinyc-small
+strip tinyc-small
+wc -c tinyc-small
+./tinyc-small --check
+~~~
 
 ## Supported file types
 
@@ -195,17 +265,17 @@ apply only to local Compose runs.
 ## Stable Docker release
 
 Download the Linux AMD64 archive, checksum and compose.stable.yaml from
-[GitHub Releases](https://github.com/PryceLabs/TinyC/releases). For v1.3.0:
+[GitHub Releases](https://github.com/PryceLabs/TinyC/releases). For v1.4.0:
 
 ```sh
-sha256sum -c tinyc-v1.3.0-linux-amd64.tar.gz.sha256
-docker load -i tinyc-v1.3.0-linux-amd64.tar.gz
+sha256sum -c tinyc-v1.4.0-linux-amd64.tar.gz.sha256
+docker load -i tinyc-v1.4.0-linux-amd64.tar.gz
 docker compose -f compose.stable.yaml up -d --wait
 ```
 
 Open http://127.0.0.1:8786/. Stop with
 `docker compose -f compose.stable.yaml down`. The archive provides both
-tinyc:stable and tinyc:1.3.0. Loading a newer stable archive updates
+tinyc:stable and tinyc:1.4.0. Loading a newer stable archive updates
 the stable tag. Nightlies run independently on port 8787.
 
 Maintainers publish by pushing a vMAJOR.MINOR.PATCH tag. GitHub Actions

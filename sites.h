@@ -20,10 +20,11 @@ typedef struct {
 } Site;
 typedef struct {
     int site;
+    int size;
     char *url;
     const char *type;
     char *data;
-    int size;
+    unsigned long long fingerprint;
 } Asset;
 static Site sites[MAX_SITES];
 static int site_count;
@@ -90,7 +91,11 @@ static int cache_file(int site, const char *url, const char *type, FILE *file, l
         return 0;
     }
     strcpy(key, url);
-    assets[count_assets++] = (Asset){site, key, type, data, (int)n};
+    /* A weak cache validator, computed once on startup. */
+    unsigned long long hash = 14695981039346656037ULL;
+    for (long long i = 0; i < n; i++)
+        hash = (hash ^ (unsigned char)data[i]) * 1099511628211ULL;
+    assets[count_assets++] = (Asset){site, (int)n, key, type, data, hash};
     cached += (size_t)n;
     return 1;
 }

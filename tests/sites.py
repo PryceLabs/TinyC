@@ -34,12 +34,14 @@ def running(*args):
         process.wait(timeout=5)
 
 
-def get(path, host="a.test", expected=200):
+def get(path, host="a.test", expected=200, method="GET", check=None, **headers):
     conn = HTTPConnection("127.0.0.1", port, timeout=5)
     try:
-        conn.request("GET", path, headers={"Host": host})
+        conn.request(method, path, headers={"Host": host, **headers})
         response = conn.getresponse()
         assert response.status == expected, (host, path, response.status)
+        if check is not None:
+            check.update(response.headers)
         return response.read()
     finally:
         conn.close()
@@ -51,6 +53,7 @@ with TemporaryDirectory() as d:
     (a / "docs").mkdir(parents=True)
     b.mkdir()
     (a / "index.html").write_bytes(b"alpha")
+    (a / "empty.txt").touch()
     (a / "404.html").write_bytes(b"missing")
     (a / "docs/index.html").write_bytes(b"docs")
     (a / "image.png").write_bytes(b"\x00\xff\x00")
@@ -68,15 +71,39 @@ with TemporaryDirectory() as d:
         assert get("/", "A.TEST:8080") == b"alpha"
         assert get("/", "b.test") == b"beta"
         assert get("/docs/") == b"docs"
+        h = {}
+        assert get("/docs?x=1", expected=308, check=h) == b""
+        assert h["Location"] == "/docs/?x=1"
+        get("/docs", "b.test", 404)
+        get("//docs", expected=404)
+        get("/", check=h)
+        tag = h["ETag"]
+        assert h["Cache-Control"] == "private, no-cache"
+        assert get("/", expected=304, **{"If-None-Match": '"other", ' + tag}) == b""
+        assert get("/", "b.test", **{"If-None-Match": tag}) == b"beta"
+        get("/", expected=304, method="HEAD", **{"If-None-Match": "*"})
+        for spec, body in [("1-2", b"lp"), ("2-", b"pha"), ("-2", b"ha"),
+                           ("3-999999999999999999999", b"ha")]:
+            assert get("/", expected=206, Range="bytes=" + spec, check=h) == body
+        assert h["Content-Range"] == "bytes 3-4/5"
+        get("/", expected=416, Range="bytes=5-", check=h)
+        assert h["Content-Range"] == "bytes */5"
+        get("/empty.txt", expected=416, Range="bytes=0-")
+        get("/", expected=416, Range="bytes=-0")
+        get("/", method="HEAD", Range="bytes=2-", check=h)
+        assert h["Content-Length"] == "5"
+        assert get("/", Range="bytes=1-2", **{"If-Range": tag}) == b"alpha"
+        for spec in ["1-2,3-4", "3-1", "abc", "-"]:
+            assert get("/", Range="bytes=" + spec) == b"alpha"
         assert get("/image.png") == b"\x00\xff\x00"
         get("/", "absent.test", 421)
         for path in ("/.hidden.txt", "/source.php", "/link.txt", "/linked.txt",
-                     "/alias/", "/docs", "/api/status"):
+                     "/alias/", "/api/status"):
             assert get(path, expected=404) == b"missing"
         (a / "index.html").write_bytes(b"updated")
         assert get("/") == b"alpha"
     with running("--root", a) as port:
-        assert get("/") == b"updated"
+        assert get("/", **{"If-None-Match": tag}) == b"updated"
         get("/api/status", expected=404)
     for options in (["--root", a, "--site", "a.test", b],
                     ["--site", "a.test", a, "--site", "A.test", b],
