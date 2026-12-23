@@ -1,0 +1,32 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>TinyC API demo</title>
+<link rel="stylesheet" href="/style.css?v=132">
+<link rel="icon" href="data:,">
+<script defer src="/demo/demo.js"></script>
+</head>
+<body>
+<header><a href="/">TinyC</a><a href="/docs/">Manual</a><a href="https://github.com/PryceLabs/TinyC">GitHub</a></header>
+<main>
+<h1>API demo</h1>
+<h2>Live server</h2>
+<p><a href="/api/status"><code>GET /api/status</code></a> <button id="refresh">Refresh</button></p>
+<pre id="live" aria-live="polite">Loading server status…</pre>
+<h2>Private notes example</h2>
+<p>Try the requests below. This simulation runs in your browser using one sample note. Only the server status above makes a live API request.</p>
+<p><button id="login">Sign in as demo</button> <button id="upload">Save sample note</button> <button id="files">List files</button> <button id="read">Read</button> <button id="remove">Delete</button> <button id="logout">Sign out</button></p>
+<p id="state"></p>
+<pre id="example" aria-live="polite"></pre>
+<p>Sign out and try listing files again. Sign back in to read your note. Reload the page to reset the simulation.</p>
+<details><summary>What happens after failed logins?</summary>
+<p>Five failed password checks within a minute start a 60-second cooldown across sessions. The next login receives a response like this.</p>
+<pre>HTTP/1.1 429 Too Many Requests
+Retry-After: 60
+Cache-Control: no-store
+
+{"error":429}</pre></details>
+<p><a href="/docs/#private-notes-api">Set up the real PHP demo and API</a></p>
+</main></body></html>

@@ -1,6 +1,6 @@
 #define _XOPEN_SOURCE 700
 #define _POSIX_C_SOURCE 200809L
-#define TINYC_VERSION "1.7.0"
+#define TINYC_VERSION "1.8.0"
 #define _CRT_SECURE_NO_WARNINGS
 #include <stdio.h>
 #include <stdlib.h>
@@ -108,11 +108,12 @@ static void respond(Socket client, int head, const char *status, const char *typ
                      "Content-Length: %d\r\nConnection: %s\r\n%sCache-Control: %s\r\n"
                      "Content-Security-Policy: default-src 'self'; img-src 'self' data:; "
                      "frame-ancestors 'none'; base-uri 'none'; form-action '%s'\r\n"
-                     "Referrer-Policy: no-referrer\r\n"
+                     "Referrer-Policy: %s\r\n"
                      "Allow: GET, HEAD%s\r\nX-Content-Type-Options: nosniff\r\n\r\n",
                      status, transport, hide_server ? "" : "Server: TinyC\r\n", type, length,
                      reuse ? "keep-alive" : "close", extra, cacheable ? "private, no-cache" : "no-store",
-                     app_response ? "self" : "none", app_response ? ", POST" : "");
+                     app_response ? "self" : "none", app_response ? "strict-origin" : "no-referrer",
+                     app_response ? ", POST" : "");
     if (n <= 0 || (size_t)n >= sizeof header) {
         if (response_code != 500)
             error_page(client, head, -1, "500 Internal Server Error",

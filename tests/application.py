@@ -2,6 +2,7 @@
 from http.client import HTTPSConnection
 from pathlib import Path
 import os
+import json
 import re
 import secrets
 import shutil
@@ -36,9 +37,13 @@ def request(code, body=None, cookie='', content=form, source=origin, path='/acco
         data = r.read()
         assert code == r.status, (path, code, r.status, data[:42])
         assert r.getheader('Cache-Control') == 'no-store'
+        if code == 200 and path == '/account':
+            assert r.getheader('Referrer-Policy') == 'strict-origin'
         if code == 303:
             assert r.getheader('Location') == '/account'
         raw = r.getheader('Set-Cookie', '')
+        if code == 429:
+            assert 1 <= int(r.getheader('Retry-After')) <= 60
         if raw:
             assert raw.startswith('__Host-TinyC=')
             assert '; Path=/; Secure; HttpOnly; SameSite=Strict' in raw
@@ -72,6 +77,9 @@ with tempfile.TemporaryDirectory() as tmp:
     digest = subprocess.check_output(['php', '-n', '-r',
         'echo password_hash(trim(fgets(STDIN)), PASSWORD_DEFAULT);'], input=secret, text=True)
     shutil.copyfile('examples/private/account.php', base / 'account.php')
+    vault = base / 'vault'
+    vault.mkdir(mode=0o700)
+    shutil.copyfile('examples/private/vault.php', base / 'vault.php')
     (base / 'account.php').chmod(0o600)
     cgi = base / 'echo.cgi'
     cgi.write_text('#!/bin/sh\nprintf "Content-Type: text/plain\\r\\n\\r\\n"\ncat\n')
@@ -79,6 +87,8 @@ with tempfile.TemporaryDirectory() as tmp:
     config = base / 'test.conf'
     app = (f'root public\nport {port}\napp-origin {origin}\nbody-limit 150000\n'
            f'application /account {base}/php.sock {base}/account.php\n'
+           f'application /api/session {base}/php.sock {base}/account.php\n'
+           f'application /api/files {base}/php.sock {base}/account.php\n'
            f'application /echo {base}/cgi.sock {cgi}\n')
     config.write_text(app)
     assert subprocess.run([sys.argv[1], '--check', '--config', config], capture_output=True).returncode
@@ -90,13 +100,16 @@ with tempfile.TemporaryDirectory() as tmp:
             pool.write_text(f'[global]\nerror_log={base}/log\n[private]\nlisten={base}/php.sock\n'
                             'listen.mode=0600\npm=static\npm.max_children=1\nclear_env=yes\n'
                             'env[TINYC_PASSWORD_HASH]=$TINYC_PASSWORD_HASH\n'
+                            'env[TINYC_VAULT_KEY]=$TINYC_VAULT_KEY\nenv[TINYC_VAULT_DIR]=$TINYC_VAULT_DIR\n'
                             f'php_admin_value[session.save_path]={base}\n'
                             f'php_admin_value[upload_tmp_dir]={base}\n')
             cmd = [sys.argv[2], '-n', '-F', '-y', str(pool)]
         else:
             cmd = [sys.argv[2], '-n', '-d', f'session.save_path={base}',
                    '-d', f'upload_tmp_dir={base}', '-b', str(base / 'php.sock')]
-        processes.append(subprocess.Popen(cmd, env=dict(os.environ, TINYC_PASSWORD_HASH=digest)))
+        worker_env = dict(os.environ, TINYC_PASSWORD_HASH=digest,
+                          TINYC_VAULT_DIR=str(vault), TINYC_VAULT_KEY=secrets.token_hex(32))
+        processes.append(subprocess.Popen(cmd, env=worker_env))
         processes.append(subprocess.Popen([sys.argv[3], '-s', 'unix:' + str(base / 'cgi.sock')]))
         processes.append(subprocess.Popen([sys.argv[1], '--config', config]))
         for _ in range(150):
@@ -133,9 +146,58 @@ with tempfile.TemporaryDirectory() as tmp:
         request(422, upload(csrf, b'a\0b'), active, multipart)
         request(303, upload(csrf, b'z' * 100000), active, multipart)
         assert b'Accepted 100000 bytes' in request(200, cookie=active)[0]
+        index = json.loads(request(200, cookie=active, path='/api/files')[0])['files']
+        assert len(index) == 1 and index[0]['bytes'] == 100000
+        url = '/api/files?id=' + index[0]['id']
+        box = vault / (index[0]['id'] + '.box')
+        assert box.stat().st_mode & 0o777 == 0o600
+        assert b'z' * 64 not in box.read_bytes()
+        assert request(200, cookie=active, path=url)[0] == b'z' * 100000
         _, raw = request(303, urlencode(dict(action='logout', csrf=csrf)).encode(), active)
         assert 'Max-Age=0' in raw
         assert b'Password' in request(200, cookie=active)[0]
+        request(403, cookie=active, path=url)
+        processes[0].terminate()
+        processes[0].wait(timeout=5)
+        (base / 'php.sock').unlink(missing_ok=True)
+        processes[0] = subprocess.Popen(cmd, env=worker_env)
+        for _ in range(150):
+            if (base / 'php.sock').exists():
+                break
+            time.sleep(.02)
+        data, raw = request(200, path='/api/session')
+        initial = raw.split(';')[0]
+        csrf = json.loads(data)['csrf']
+        payload = urlencode(dict(action='login', csrf=csrf, password=secret)).encode()
+        data, raw = request(200, payload, initial, path='/api/session')
+        active = raw.split(';')[0]
+        csrf = json.loads(data)['csrf']
+        assert request(200, cookie=active, path=url)[0] == b'z' * 100000
+        saved = box.read_bytes()
+        box.write_bytes(saved[:-1] + bytes([saved[-1] ^ 1]))
+        request(503, cookie=active, path=url)
+        box.write_bytes(saved)
+        data, _ = request(200, upload(csrf, b'hello'), active, multipart, path='/api/files')
+        assert json.loads(data)['bytes'] == 5
+        removal = urlencode(dict(action='delete', id=index[0]['id'], csrf=csrf)).encode()
+        request(200, removal, active, path='/api/files')
+        request(404, cookie=active, path=url)
+        assert not box.exists()
+        assert json.loads(request(200, cookie=active, path='/api/files')[0])['files'][0]['bytes'] == 5
+        # A full directory refuses new notes without replacing existing files.
+        for i in range(63):
+            placeholder = vault / (f'{i:032x}.box')
+            placeholder.write_bytes(saved)
+            placeholder.chmod(0o600)
+        request(422, upload(csrf, b'full'), active, multipart, path='/api/files')
+        for i in range(6):
+            data, raw = request(200, path='/api/session')
+            attempt = urlencode(dict(action='login', csrf=json.loads(data)['csrf'],
+                                     password=secret if i == 5 else 'wrong')).encode()
+            request(429 if i == 5 else 403, attempt, raw.split(';')[0], path='/api/session')
+        (vault / 'attempts.json').write_text(json.dumps([int(time.time()) - 61] * 5))
+        request(200, attempt, raw.split(';')[0], path='/api/session')
+        print('Private storage, restart, integrity, quota, API access, deletion and cooldown passed')
         print('Verified form, CGI POST, CSRF, session rotation and expiry on logout, multipart and limits')
     finally:
         for p in reversed(processes):

@@ -1,6 +1,6 @@
-# TinyC 1.7 application security review
+# TinyC 1.8 application security review
 
-This is a first-party engineering review of the changes between 1.6 and 1.7. It covers the request parser, FastCGI boundary, example account handler and private worker tests. It does not certify the server, PHP, OpenSSL, public proxy settings, operating system or third-party scripts. No public application was tested.
+This is a first-party engineering review of the changes from 1.6 through 1.8. It covers the request parser, FastCGI boundary, example account handler and private worker tests. It does not certify the server, PHP, OpenSSL, public proxy settings, operating system or third-party scripts. No public application was tested.
 
 ## Controls checked
 
@@ -10,9 +10,13 @@ This is a first-party engineering review of the changes between 1.6 and 1.7. It 
 | Request framing | One decimal Content-Length, no transfer coding, no content coding for POST. Header and binary body are separated. POST connections close. The integration suite submits binary data and a 100,000-byte file across multiple records. |
 | Request authorization | Exact application routes accept POST. Static and read-only routes reject it. A missing or different Origin is denied. The example verifies a session-bound CSRF token before each action. |
 | Session | One allowlisted host-only cookie. Duplicate session IDs are rejected. Tests check the cookie attributes, failed password, rotation after login, old ID invalidation, logout and replay of the expired ID. |
-| Upload | Enforce body length before allocating. Buffer a complete bounded body before dispatch. The example rejects NUL-containing text and consumes temporary files without publishing or retaining them. |
+| Upload | Enforce body length before allocating. Buffer a complete bounded body before dispatch. The example rejects NUL-containing text and stores authenticated ciphertext outside the public tree. |
 | Worker response | No-store, fixed status list, local path-only 303, no arbitrary response headers, no arbitrary cookies. The legacy suite covers unavailable workers, timeouts, output limits and filtering. |
 | Resource use | Worker deadline and output cap plus a three-second body read budget. Default 1 MiB body cap per active request. Server request logs omit form data and cookie values. Backend logging needs separate review. |
+
+## 1.8 follow-up
+
+The PHP-CGI and PHP-FPM integration tests verify shared throttling across fresh sessions, cooldown recovery with an aged fixture, session revocation, authenticated reads after worker replacement, file permissions, rejection of modified ciphertext, file-count limits, API deletion and missing-file handling. Tests use temporary isolated state. FPM and CGI run the same account script. The C gateway validates numeric Retry-After values and only forwards them on 429 responses.
 
 ## Corrections during review
 
@@ -40,7 +44,7 @@ Use a private build directory on shared machines. The application test also acce
 ## Remaining deployment responsibilities
 
 - Treat every application, static asset and script sharing the origin as trusted. Host cookies cross ports. Separate unrelated apps by hostname, process and worker identity. Do not share writable script directories.
-- The sample has one account and no account-specific throttling, MFA, recovery or registration. Configure login attempt controls and monitoring in your identity layer. Keep state-changing actions out of GET and HEAD handlers.
+- The sample has a single account with shared cooldown, no MFA, recovery or registration. The cooldown can temporarily deny legitimate sign-ins. Configure monitoring and separate identities before supporting multiple users. Keep state-changing actions out of GET and HEAD handlers.
 - Enforce quotas, ownership, permission checks and cleanup on the private session and upload volumes. PHP and CGI workers can consume memory, storage and CPU outside TinyC's limits. Use independent OS restrictions and worker timeouts.
-- The example accepts temporary UTF-8 text only. Persisting files, scanning documents and authorizing downloads are separate application responsibilities. Never trust supplied filenames or extensions.
+- The example retains UTF-8 text only. Keep the vault key and encrypted files in separate backups. The worker has access to decrypted files. System compromise, disk exhaustion and backup recovery are outside these tests. Never trust supplied filenames or extensions.
 - Maintain your TLS credentials and dependencies. Review any proxy or TLS termination changes separately. The static documentation service does not expose these routes.

@@ -58,6 +58,7 @@ static int route_path(const char *s) {
            !strstr(s, "/.") && !s[strspn(s, "/abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-_.~")];
 }
 #ifdef TINYC_GATEWAY
+static int number(const char *, unsigned, unsigned *);
 #include "gateway.h"
 #endif
 

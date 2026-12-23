@@ -161,6 +161,7 @@ static int gateway_output(Socket client, int head, char *data, int length) {
     body += 4;
     const char *type = NULL, *location = NULL, *status = NULL;
     char cookie[256] = {0};
+    unsigned retry = 0;
     for (char *line = data; line && *line;) {
         char *next = strstr(line, "\r\n");
         if (next) {
@@ -185,8 +186,13 @@ static int gateway_output(Socket client, int head, char *data, int length) {
                 status = "303 See Other";
             else if (app_response && (!strcmp(value, "403") || !strncmp(value, "403 ", 4))) status = "403 Forbidden";
             else if (app_response && (!strcmp(value, "400") || !strncmp(value, "400 ", 4))) status = "400 Bad Request";
+            else if (app_response && (!strcmp(value, "429") || !strncmp(value, "429 ", 4))) status = "429 Too Many Requests";
+            else if (app_response && (!strcmp(value, "404") || !strncmp(value, "404 ", 4))) status = "404 Not Found";
+            else if (app_response && (!strcmp(value, "503") || !strncmp(value, "503 ", 4))) status = "503 Service Unavailable";
             else if (app_response && (!strcmp(value, "422") || !strncmp(value, "422 ", 4))) status = "422 Unprocessable Content";
             else return 0;
+        } else if (app_response && !ci_cmp(line, "Retry-After")) {
+            if (retry || !number(value, 3600, &retry) || !retry) return 0;
         } else if (!ci_cmp(line, "Location")) {
             if (!app_response || location || strlen(value) > 512 || !route_path(value)) return 0;
             location = value;
@@ -204,7 +210,11 @@ static int gateway_output(Socket client, int head, char *data, int length) {
         respond(client, head, status, "text/plain", "", 0, fields, 0);
     } else {
         if (!type) return 0;
-        respond(client, head, status, type, body, length - (int)(body-data), cookie, 0);
+        if (!strcmp(status, "429 Too Many Requests"))
+            snprintf(fields, sizeof fields, "%sRetry-After: %u\r\n", cookie, retry ? retry : 60);
+        else
+            snprintf(fields, sizeof fields, "%s", cookie);
+        respond(client, head, status, type, body, length - (int)(body-data), fields, 0);
     }
     return 1;
 }

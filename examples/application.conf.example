@@ -7,8 +7,10 @@ tls-key /etc/tinyc/privkey.pem
 tls-min 1.2
 app-origin https://account.example.org:8443
 application /account /run/tinyc-account/worker.sock /srv/tinyc/scripts/account.php
+application /api/session /run/tinyc-account/worker.sock /srv/tinyc/scripts/account.php
+application /api/files /run/tinyc-account/worker.sock /srv/tinyc/scripts/account.php
 body-limit 196608
-gateway-limit 65536
+gateway-limit 262144
 gateway-timeout 2000
 hide-server on
 status off

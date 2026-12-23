@@ -4,7 +4,7 @@ A standalone HTTP server written in C. One executable listens on an IPv4 socket,
 
 ## Quick start with Docker
 
-Choose **stable** for a released build, **nightly** for the latest tested main build, or **1.7.0** to pin this release. Images target Linux AMD64. Docker Desktop users should select Linux containers.
+Choose **stable** for a released build, **nightly** for the latest tested main build, or **1.8.0** to pin this release. Images target Linux AMD64. Docker Desktop users should select Linux containers.
 
 ~~~sh
 docker pull ghcr.io/prycelabs/tinyc:stable
@@ -320,7 +320,7 @@ body-limit 196608
 Start with the [application configuration](https://github.com/PryceLabs/TinyC/blob/main/examples/application.conf.example), [PHP-FPM pool](https://github.com/PryceLabs/TinyC/blob/main/examples/account.pool.example) and [single-account PHP example](https://github.com/PryceLabs/TinyC/blob/main/examples/private/account.php). They are templates. No account or default password is installed.
 
 1. Create a private worker account and separate service account. Keep scripts administrator-owned and outside the public directory. Give the worker private sessions and uploads directories with mode 0700. Configure quotas and cleanup. Set up the Unix socket directory and permissions for the selected service accounts.
-2. Provide a password hash from PHP password_hash through TINYC_PASSWORD_HASH in the FPM service environment. Keep the password and hash out of the public tree, logs, shell history and Git. Without this value the example denies login. Configure per-account login throttling before any public use.
+2. Provide a password hash from PHP password_hash through TINYC_PASSWORD_HASH in the FPM service environment. Keep the password and hash out of the public tree, logs, shell history and Git. Without this value the example denies login. Use a persistent private vault and configure its key as described below.
 3. Supply the certificate chain and key to TinyC, adapt the bind address and set the exact browser origin without a trailing slash. Omit the default port for HTTPS. Native TLS is mandatory. Forwarded headers do not substitute for TLS or the browser Origin.
 4. Validate the private pool using the distribution's FPM configuration check. Validate TinyC with ./tinyc-full --config account.conf --check. Start the worker and TinyC separately. Test on a private listener before routing visitors to it.
 
@@ -328,12 +328,55 @@ Start with the [application configuration](https://github.com/PryceLabs/TinyC/bl
 
 - Forms use application/x-www-form-urlencoded or multipart/form-data with an unquoted boundary. A matching Origin and single Content-Length are required. No chunked POST, Expect, request compression or POST connection reuse. Use a CSRF token inside each authenticated form.
 - body-limit covers the entire form including multipart overhead. Default 1048576 bytes, range 1 to 4194304. Each worker buffers at most one body before sending it to FastCGI. Four concurrent submissions at the default cap can use 4 MiB for request bodies alone. Align backend limits with TinyC.
-- The example checks UTF-8 text up to 128 KiB, reports the byte count and discards the file. It never uses the client filename for storage. TinyC transports binary multipart content, and applications decide which formats to accept and retain.
+- The example encrypts and retains nonempty UTF-8 text up to 128 KiB in private storage. It never uses the client filename for storage. TinyC transports binary multipart content, and applications decide which formats to accept and retain.
 - Only __Host-TinyC passes to the worker. TinyC rebuilds that cookie with Secure, HttpOnly, SameSite=Strict and Path=/. No Domain, persistent lifetime, general cookie passthrough or bearer forwarding. Use an opaque ID of 22 to 128 letters, digits, commas, hyphens or underscores. An empty or deleted ID clears the cookie.
 - The sample uses PHP strict sessions, password_verify, session rotation and CSRF tokens. It signs out after 15 minutes idle or eight hours total. Authenticated pages use no-store. All application routes on this listener share the same session boundary.
-- Application responses may use 200, 400, 403, 422 or 303 with a local path. No external redirects. Applications must implement authorization, session storage and cleanup. CGI scripts receive the same bounded CONTENT_LENGTH, CONTENT_TYPE, QUERY_STRING and filtered HTTP_COOKIE via FastCGI.
+- Application responses may use 200, 400, 403, 404, 422, 429, 503 or 303 with a local path. No external redirects. Applications must implement authorization, session storage and cleanup. CGI scripts receive the same bounded CONTENT_LENGTH, CONTENT_TYPE, QUERY_STRING and filtered HTTP_COOKIE via FastCGI.
 
 Read the [first-party security review](https://github.com/PryceLabs/TinyC/blob/main/SECURITY-REVIEW.md) for tests, known limits and deployment responsibilities.
+
+## Private notes API
+
+[Try the public demo](https://cassemble.nokaangel.dev/demo/) to see a live server status request and simulated account requests. No passwords or notes are submitted there. The real private app is in [examples/private](https://github.com/PryceLabs/TinyC/tree/main/examples/private). Only the TinyC full build and a PHP worker are needed. There is no database.
+
+### Private setup
+
+1. Follow the application setup above with PHP 8.1 or newer and the sodium extension. Install both account.php and vault.php in /srv/tinyc/scripts, outside the document root. Point all three application directives in the example at account.php. The account is shared by all three routes. Use one dedicated origin for it.
+2. Create /var/lib/tinyc-account/vault on a persistent local filesystem. Set ownership to the worker and mode 0700. Keep the session and upload temporary directories separate. The parent directory should be administrator-owned. Do not expose any of them as a static site. The example pool sets TINYC_VAULT_DIR.
+3. Set TINYC_VAULT_KEY to 64 random hexadecimal characters generated once, for example with openssl rand -hex 32. Supply it and TINYC_PASSWORD_HASH through the private FPM service environment. Never commit them. Keep the same key across restarts. Back up the key separately from the data and test restores. Lost keys cannot be recovered. Do not replace the key without first migrating the files.
+4. Validate and start the pool and TinyC. Visit /account, sign in, save a text file, sign out and sign back in. Select a timestamp to read a note. Delete permanently removes its local copy. Backups can still contain it.
+
+### Login limits and storage
+
+The PHP example records failure times under a file lock shared by workers and sessions. Five failures in a rolling minute start a 60-second cooldown from the fifth check. Further attempts get 429 and Retry-After without extending it. Successful login clears failures. This limit protects one account on one host. It is independent of TinyC's per-address request budget. An attacker can temporarily lock the shared account. Use a separate identity system for multiple users.
+
+The example accepts up to 64 nonempty text files or 4 MiB of plaintext in total, whichever comes first. Each file is limited to 128 KiB. TinyC's request limit also includes multipart overhead. The worker uses random IDs, sodium authenticated encryption, mode 0600 files and same-directory atomic publication. Original names are ignored. Times, count and approximate sizes remain visible to the filesystem administrator. Protect PHP temporary storage and backups separately. There is no automatic expiry. Quotas exclude temporary files and session data. After an interrupted write, review leftover hidden .tmp files with the worker stopped.
+
+### Endpoints
+
+| Request | Input and result |
+| --- | --- |
+| GET /api/status | Live TinyC counters when enabled. Disabled by default in the private example |
+| GET /api/session | Get authenticated state and a CSRF token. Keep the session cookie |
+| POST /api/session | Form fields action=login, password and csrf. Keep the new cookie and rotated token. For logout send action=logout and csrf |
+| GET /api/files | Authenticated list with id, bytes and created (Unix seconds) |
+| GET /api/files?id=ID | Authenticated plaintext response for a saved note |
+| POST /api/files | Multipart action=upload, csrf and note. Returns id and bytes |
+| POST /api/files | Form fields action=delete, csrf and id. Returns deleted=true |
+
+Only send writes from the configured HTTPS origin. Browsers handle the cookie automatically. Include the latest CSRF value for each write. Use form encoding rather than JSON request bodies. The API returns JSON except for individual note contents and transport errors. Handle 403 for denied requests, 404 for missing files, 422 for invalid files or quota, 429 for throttling and 503 for unavailable storage or failed integrity checks.
+
+Example from the private account page after signing in:
+
+~~~js
+const session = await fetch('/api/session').then(r => r.json());
+const form = new FormData();
+form.set('action', 'upload');
+form.set('csrf', session.csrf);
+form.set('note', new Blob(['Hello from TinyC'], {type: 'text/plain'}), 'note.txt');
+const saved = await fetch('/api/files', {method: 'POST', body: form});
+if (saved.ok) console.log(await saved.json());
+~~~
 
 ## Caching and downloads
 
@@ -473,17 +516,17 @@ apply only to local Compose runs.
 ## Stable Docker release
 
 Download the Linux AMD64 archive, checksum and compose.stable.yaml from
-[GitHub Releases](https://github.com/PryceLabs/TinyC/releases). For v1.7.0:
+[GitHub Releases](https://github.com/PryceLabs/TinyC/releases). For v1.8.0:
 
 ```sh
-sha256sum -c tinyc-v1.7.0-linux-amd64.tar.gz.sha256
-docker load -i tinyc-v1.7.0-linux-amd64.tar.gz
+sha256sum -c tinyc-v1.8.0-linux-amd64.tar.gz.sha256
+docker load -i tinyc-v1.8.0-linux-amd64.tar.gz
 docker compose -f compose.stable.yaml up -d --wait
 ```
 
 Open http://127.0.0.1:8786/. Stop with
 `docker compose -f compose.stable.yaml down`. The archive provides both
-tinyc:stable and tinyc:1.7.0. Loading a newer stable archive updates
+tinyc:stable and tinyc:1.8.0. Loading a newer stable archive updates
 the stable tag. Nightlies run independently on port 8787.
 
 Maintainers publish by pushing a vMAJOR.MINOR.PATCH tag. GitHub Actions
