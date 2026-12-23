@@ -3,30 +3,39 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>TinyC API demo</title>
+<meta name="referrer" content="strict-origin">
+<title>TinyC | Private files demo</title>
 <link rel="stylesheet" href="/style.css?v=132">
+<link rel="stylesheet" href="/demo/demo.css?v=19">
 <link rel="icon" href="data:,">
-<script defer src="/demo/demo.js"></script>
+<script defer src="/demo/demo.js?v=19"></script>
 </head>
 <body>
 <header><a href="/">TinyC</a><a href="/docs/">Manual</a><a href="https://github.com/PryceLabs/TinyC">GitHub</a></header>
 <main>
-<h1>API demo</h1>
-<h2>Live server</h2>
-<p><a href="/api/status"><code>GET /api/status</code></a> <button id="refresh">Refresh</button></p>
-<pre id="live" aria-live="polite">Loading server status…</pre>
-<h2>Private notes example</h2>
-<p>Try the requests below. This simulation runs in your browser using one sample note. Only the server status above makes a live API request.</p>
-<p><button id="login">Sign in as demo</button> <button id="upload">Save sample note</button> <button id="files">List files</button> <button id="read">Read</button> <button id="remove">Delete</button> <button id="logout">Sign out</button></p>
-<p id="state"></p>
-<pre id="example" aria-live="polite"></pre>
-<p>Sign out and try listing files again. Sign back in to read your note. Reload the page to reset the simulation.</p>
-<details><summary>What happens after failed logins?</summary>
-<p>Five failed password checks within a minute start a 60-second cooldown across sessions. The next login receives a response like this.</p>
-<pre>HTTP/1.1 429 Too Many Requests
-Retry-After: 60
-Cache-Control: no-store
-
-{"error":429}</pre></details>
-<p><a href="/docs/#private-notes-api">Set up the real PHP demo and API</a></p>
+<h1>Private files demo</h1>
+<p>Try a real TinyC account without an email or password. Your account and files expire <strong>20 minutes after creation</strong>. Signing back in does not reset the timer. Use sample text only.</p>
+<p role="status" id="notice">Connecting…</p>
+<section id="guest" hidden>
+<button class="primary" id="create">Create demo account</button>
+<h2>Returning?</h2>
+<label for="code">Access code</label>
+<div class="row"><input type="password" id="code" size="35" maxlength="45" autocomplete="off" spellcheck="false"><button id="login">Sign in</button></div>
+</section>
+<section id="account" hidden>
+<div class="row"><strong id="who"></strong><span id="timer"></span><button id="logout">Sign out</button></div>
+<div id="issued" hidden><p>Save this code to sign back in. It is shown only once. Anyone with it can open your files.</p><div class="row"><code id="secret"></code><button id="copy">Copy</button><button id="hide">Hide</button></div></div>
+<h2>My files</h2>
+<p>Up to 8 UTF-8 text files, 64 KiB each. Names and contents are encrypted on the server.</p>
+<div class="row"><input type="file" id="file" accept=".txt,text/plain" aria-label="Text file"><button id="upload" class="primary">Upload</button><button id="sample">Save sample</button></div>
+<p id="count"></p>
+<div id="list"></div>
+<section hidden id="reader"><div class="row"><strong id="name"></strong><button id="close">Close</button></div><pre id="content"></pre></section>
+<p><button id="erase">Delete account and files</button></p>
+</section>
+<h2>Live API</h2>
+<p>Run a request to see the actual server response. Private credentials are omitted.</p>
+<div class="row"><button id="status">Server status</button><button id="session">Session</button><button id="files">Files</button></div>
+<pre id="response"></pre>
+<p><a href="/docs/#live-demo-api">API reference</a></p>
 </main></body></html>

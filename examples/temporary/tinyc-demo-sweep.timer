@@ -1,0 +1,8 @@
+[Unit]
+Description=Expire demo data independently of traffic
+[Timer]
+OnBootSec=10s
+OnUnitActiveSec=5s
+AccuracySec=1s
+[Install]
+WantedBy=timers.target

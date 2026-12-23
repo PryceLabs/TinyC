@@ -1,0 +1,28 @@
+[Unit]
+Description=TinyC isolated HTTPS demo listener
+Wants=tinyc-demo-php.service
+After=tinyc-demo-php.service
+[Service]
+User=tinycfront
+Group=tinycfront
+ExecStart=/opt/tinyc-demo/tinyc-full --config /opt/tinyc-demo/tinyc.conf
+Restart=on-failure
+RestartSec=3
+RestrictAddressFamilies=AF_INET AF_UNIX
+IPAddressDeny=any
+IPAddressAllow=localhost
+MemoryMax=48M
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectSystem=strict
+ProtectHome=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+PrivateDevices=yes
+CapabilityBoundingSet=
+UMask=0077
+LimitCORE=0
+TasksMax=12
+[Install]
+WantedBy=multi-user.target

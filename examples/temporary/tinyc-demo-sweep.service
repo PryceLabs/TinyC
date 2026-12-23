@@ -1,0 +1,24 @@
+[Unit]
+Description=Purge expired TinyC accounts and files
+After=tinyc-demo-php.service
+ConditionPathExists=/run/tinyc-demo/state/demo.db
+[Service]
+Type=oneshot
+User=tinycdemo
+Group=tinycfront
+ExecStart=/usr/bin/php /opt/tinyc-demo/demo.php sweep
+ReadWritePaths=/run/tinyc-demo/state
+RestrictAddressFamilies=AF_UNIX
+MemoryMax=48M
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectSystem=strict
+ProtectHome=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+PrivateDevices=yes
+CapabilityBoundingSet=
+UMask=0077
+LimitCORE=0
+TasksMax=12

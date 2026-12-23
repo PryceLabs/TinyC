@@ -1,0 +1,30 @@
+[Unit]
+Description=Temporary TinyC demo pool
+After=local-fs.target
+[Service]
+User=tinycdemo
+Group=tinycfront
+RuntimeDirectory=tinyc-demo
+RuntimeDirectoryMode=0750
+RuntimeDirectoryPreserve=restart
+ExecStartPre=/usr/bin/mkdir -p -m 0700 /run/tinyc-demo/state
+ExecStartPre=/usr/bin/php /opt/tinyc-demo/demo.php init
+ExecStart=/usr/sbin/php-fpm8.5 -F -y /opt/tinyc-demo/fpm.conf
+Restart=on-failure
+RestartSec=3
+RestrictAddressFamilies=AF_UNIX
+MemoryMax=96M
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectSystem=strict
+ProtectHome=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+PrivateDevices=yes
+CapabilityBoundingSet=
+UMask=0077
+LimitCORE=0
+TasksMax=12
+[Install]
+WantedBy=multi-user.target

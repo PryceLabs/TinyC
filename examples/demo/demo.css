@@ -1,0 +1,18 @@
+.row {display:flex;gap:.6rem;align-items:center;flex-wrap:wrap}
+input,button {font: 15px system-ui;max-width:100%;box-sizing:border-box}
+button,input[type=password] {border:1px solid #8889;border-radius:4px;padding:.5rem .75rem;color:inherit;background:transparent}
+button {cursor:pointer}
+button:hover {background:#8882}
+button:disabled {opacity:.55}
+.primary {background:#174b94;color:white;border-color:#174b94}
+.primary:hover {background:#123972}
+#timer {margin-right:auto;font-variant-numeric:tabular-nums}
+#issued,#reader {border-left:3px solid #868686;padding-left:1rem;margin:1rem 0}
+#list .row {border-bottom:1px solid #8885;padding:.55rem 0;font-size:.95rem}
+#list span {flex:1;min-width:7rem}
+#secret {user-select:all}
+#content {max-height:20rem;overflow:auto}
+#notice {font-family:system-ui;font-size:.95rem}
+#notice:empty {display:none}
+#erase {color:light-dark(#922121,#ffabab)}
+[hidden] {display:none!important}

@@ -1,6 +1,6 @@
 # TinyC 1.8 application security review
 
-This is a first-party engineering review of the changes from 1.6 through 1.8. It covers the request parser, FastCGI boundary, example account handler and private worker tests. It does not certify the server, PHP, OpenSSL, public proxy settings, operating system or third-party scripts. No public application was tested.
+This is a first-party engineering review of the changes from 1.6 through 1.8. It covers the request parser, FastCGI boundary, example account handler and private worker tests. It does not certify the server, PHP, OpenSSL, public proxy settings, operating system or third-party scripts. The original review covered the private example. The separate temporary demo checks are described below.
 
 ## Controls checked
 
@@ -48,3 +48,9 @@ Use a private build directory on shared machines. The application test also acce
 - Enforce quotas, ownership, permission checks and cleanup on the private session and upload volumes. PHP and CGI workers can consume memory, storage and CPU outside TinyC's limits. Use independent OS restrictions and worker timeouts.
 - The example retains UTF-8 text only. Keep the vault key and encrypted files in separate backups. The worker has access to decrypted files. System compromise, disk exhaustion and backup recovery are outside these tests. Never trust supplied filenames or extensions.
 - Maintain your TLS credentials and dependencies. Review any proxy or TLS termination changes separately. The static documentation service does not expose these routes.
+
+## Temporary multi-account demo
+
+A separate PHP-FPM pool and TinyC listener handle session and file requests. A random return code replaces personal passwords. Only its digest is stored. Each file lookup and removal requires the active account ID. The demo stores encrypted filenames and text in private, volatile SQLite storage. The server controls decryption. Use only non-sensitive test files.
+
+Two disposable accounts verified isolation, return login, owner-only deletion and account erasure through the public HTTPS route. An accelerated expiry fixture verified background deletion without another HTTP request. The tests did not wait out a full 20-minute session. The timer removes expired rows, not browser copies or infrastructure logs. This is a demo, not a production identity service or a secure backup product.

@@ -335,9 +335,38 @@ Start with the [application configuration](https://github.com/PryceLabs/TinyC/bl
 
 Read the [first-party security review](https://github.com/PryceLabs/TinyC/blob/main/SECURITY-REVIEW.md) for tests, known limits and deployment responsibilities.
 
+## Live demo API
+
+[Create a temporary account](https://cassemble.nokaangel.dev/demo/) to try uploads with a real TinyC and PHP worker. No email or personal password is needed. **Save your one-time access code before signing out.** It works until expiry, and anyone with the code can sign in. Signing back in replaces the previous session. Use different browser profiles to try two accounts at once.
+
+Each account gets 20 minutes from creation. Uploads and sign-ins never extend the deadline. After expiry, requests are denied and a scheduled job removes the account, session and files even when there is no traffic. Cleanup runs about every five seconds. Use Delete account and files to erase earlier. Browser downloads and copied codes are outside the server's control. This temporary service uses volatile storage and can reset earlier during maintenance. Use sample files only.
+
+### Try the demo
+
+1. Choose Create demo account. Copy the access code somewhere private if you want to return.
+2. Choose Save sample or upload a nonempty UTF-8 text file. Each account holds up to eight files of 64 KiB each. Use Read, Download or Delete beside a file.
+3. Try the Live API buttons. The page displays actual responses without showing the CSRF token or private sign-in code.
+4. Sign out and sign back in with the code, or delete the account. If the code is lost, the service cannot recover it.
+
+| Method and path | Purpose |
+| --- | --- |
+| GET /demo/api/session | Get current account, server time, fixed expiry and CSRF token |
+| POST /demo/api/session | Form action=create, login, logout or erase. Login also requires code. Creation returns the access code once |
+| GET /demo/api/files | List the signed-in account's files |
+| GET /demo/api/files?id=ID | Read an owned file as plain text |
+| POST /demo/api/files | Multipart action=upload with note, or form action=delete with id |
+
+All writes require the matching browser Origin, the latest csrf form value and the secure session cookie. Reload session state after changing accounts. A missing or unowned file returns 404. Access without a valid account returns 403. Five consecutive failed codes for an account less than a minute apart trigger a one-minute cooldown. Creation is capped at 20 accounts per minute across the demo, with 128 active accounts total.
+
+### How this deployment works
+
+The [demo frontend](https://github.com/PryceLabs/TinyC/tree/main/examples/demo) calls two exact application routes served by a separate [TinyC full instance and PHP-FPM pool](https://github.com/PryceLabs/TinyC/tree/main/examples/temporary). The demo uses PDO SQLite and sodium in a private runtime directory. Access codes and session identifiers are stored as hashes. Names and contents are encrypted with an account- and file-specific key. The worker can decrypt them. Sizes, timestamps and random identifiers are metadata. No visitor files are placed under the document root.
+
+The supplied service files describe the Linux demo installation. Adapt the hostname, paths, service users, PHP version and TLS trust before reuse. The demo listener is loopback-only. The included proxy configuration is specific to the shared demo host. Keep the sweep timer enabled. The opt-in smoke test in tests/demo.py creates two disposable accounts, checks owner isolation and erases them afterward.
+
 ## Private notes API
 
-[Try the public demo](https://cassemble.nokaangel.dev/demo/) to see a live server status request and simulated account requests. No passwords or notes are submitted there. The real private app is in [examples/private](https://github.com/PryceLabs/TinyC/tree/main/examples/private). Only the TinyC full build and a PHP worker are needed. There is no database.
+For a separate, persistent single-account installation, use [examples/private](https://github.com/PryceLabs/TinyC/tree/main/examples/private). This example needs TinyC full and a PHP worker without SQLite. It uses different endpoints and does not share accounts or data with the temporary demo.
 
 ### Private setup
 

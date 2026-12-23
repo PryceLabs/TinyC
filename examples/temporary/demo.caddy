@@ -1,0 +1,30 @@
+cassemble.nokaangel.dev {
+    @demo path /demo/api/session /demo/api/files
+    handle @demo {
+        request_body {
+            max_size 72KiB
+        }
+        reverse_proxy https://127.0.0.1:18443 {
+            header_up Host cassemble.nokaangel.dev
+            transport http {
+                versions 1.1
+                tls_server_name tinyc-demo.local
+                tls_trust_pool file /opt/tinyc-demo/tls.crt
+                keepalive off
+                response_header_timeout 8s
+            }
+        }
+    }
+    handle {
+        request_body {
+            max_size 16KB
+        }
+        reverse_proxy 127.0.0.1:8787 {
+            transport http {
+                versions 1.1
+                keepalive off
+                response_header_timeout 5s
+            }
+        }
+    }
+}

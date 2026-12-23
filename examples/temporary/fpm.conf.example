@@ -1,0 +1,27 @@
+[global]
+error_log = syslog
+daemonize = no
+[demo]
+listen = /run/tinyc-demo/worker.sock
+listen.mode = 0660
+pm = ondemand
+pm.max_children = 3
+pm.process_idle_timeout = 15s
+pm.max_requests = 500
+clear_env = yes
+security.limit_extensions = .php
+request_terminate_timeout = 4s
+php_admin_flag[display_errors] = off
+php_admin_flag[log_errors] = off
+php_admin_flag[allow_url_fopen] = off
+php_admin_flag[allow_url_include] = off
+php_admin_flag[file_uploads] = on
+php_admin_value[max_file_uploads] = 1
+php_admin_value[max_input_vars] = 12
+php_admin_value[upload_max_filesize] = 64K
+php_admin_value[post_max_size] = 72K
+php_admin_value[memory_limit] = 16M
+php_admin_value[upload_tmp_dir] = /run/tinyc-demo/state
+php_admin_value[open_basedir] = /opt/tinyc-demo:/run/tinyc-demo/state
+php_admin_value[cgi.fix_pathinfo] = 0
+php_admin_value[disable_functions] = exec,passthru,system,shell_exec,proc_open,popen,pcntl_exec
