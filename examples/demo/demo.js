@@ -49,6 +49,8 @@ async function call(path, fields, inspect=false) {
   const opts = {cache:'no-store', signal:AbortSignal.timeout(12000)};
   if (fields) {
     opts.method='POST';
+    // TinyC accepts the bare form media type. Let fetch generate multipart boundaries.
+    if (!fields.note) opts.headers={'Content-Type':'application/x-www-form-urlencoded'};
     opts.body=fields.note ? new FormData() : new URLSearchParams();
     for (const [key,value] of Object.entries(fields)) opts.body.set(key,value);
     opts.body.set('csrf',user.csrf);
